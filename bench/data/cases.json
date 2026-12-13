@@ -1,0 +1,90 @@
+{
+  "cases": [
+    {
+      "id": "color",
+      "images": [
+        [
+          "red_circle.jpg",
+          0
+        ]
+      ],
+      "question": "What color is the shape you can see?",
+      "expect": [
+        "red"
+      ]
+    },
+    {
+      "id": "shape",
+      "images": [
+        [
+          "blue_square.jpg",
+          0
+        ]
+      ],
+      "question": "What shape is on the screen?",
+      "expect": [
+        "square"
+      ]
+    },
+    {
+      "id": "digit",
+      "images": [
+        [
+          "digit_7.jpg",
+          0
+        ]
+      ],
+      "question": "What number am I showing you?",
+      "expect": [
+        "7",
+        "seven"
+      ]
+    },
+    {
+      "id": "word",
+      "images": [
+        [
+          "word_hello.jpg",
+          0
+        ]
+      ],
+      "question": "What word is written here?",
+      "expect": [
+        "hello"
+      ]
+    },
+    {
+      "id": "count",
+      "images": [
+        [
+          "three_circles.jpg",
+          0
+        ]
+      ],
+      "question": "How many circles can you see?",
+      "expect": [
+        "3",
+        "three"
+      ]
+    },
+    {
+      "id": "scene_change",
+      "images": [
+        [
+          "green_triangle.jpg",
+          0
+        ],
+        [
+          "yellow_star.jpg",
+          1.6
+        ]
+      ],
+      "question": "What do you see right now?",
+      "expect": [
+        "star",
+        "yellow"
+      ]
+    }
+  ],
+  "interrupt_text": "Wait, stop. Actually, tell me something else."
+}

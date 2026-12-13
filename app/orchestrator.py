@@ -1,0 +1,546 @@
+"""Phases 3 and 4: turn-taking, pipelined inference, barge-in.
+
+Life of a turn
+--------------
+1. VAD: SpeechPaused (short silence)  -> ASR finalizes -> UserTranscript.
+2. We immediately start a *speculative* turn: pick keyframes, call the VLM
+   (streaming), cut its output into speakable chunks, stream those into TTS.
+   Audio produced while the turn is speculative is held back, not sent.
+3. VAD: SpeechStopped (long silence) -> the turn is *committed*: buffered audio
+   is flushed to the client at once and the rest streams as it is produced.
+   VAD: SpeechResumed (user kept talking) -> the speculative turn is discarded
+   silently; nothing was sent, so the user never notices.
+   So by the time we are sure the user finished, the model has often
+   already started answering: the VAD wait and the model latency overlap.
+4. Barge-in: SpeechStarted while a committed turn is generating or its audio is
+   still playing -> cancel the LLM and TTS tasks, tell the client to flush its
+   audio queue, and record how long all of that took.
+
+Every timestamp of interest is recorded in `turn.trace` and published as a
+TurnTraceUpdate, which the MetricsRecorder turns into latency numbers.
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+from dataclasses import dataclass, field
+from typing import Any
+
+from .audio import pcm_duration_ms
+from .bus import EventBus
+from .chunker import SpeechChunker
+from .config import Settings
+from .events import (
+    TranscriptInterim,
+    BotAudio,
+    BotSpeaking,
+    BotText,
+    ClientMessage,
+    ErrorEvent,
+    Interrupt,
+    SpeechPaused,
+    SpeechResumed,
+    SpeechStarted,
+    SpeechStopped,
+    TextInput,
+    TurnCommitted,
+    TurnEnded,
+    TurnTraceUpdate,
+    UserTranscript,
+    now_ms,
+)
+from .llm.base import LLMClient
+from .tts.base import TTSEngine
+from .vision import Keyframe, VisualBuffer
+
+log = logging.getLogger("orchestrator")
+
+def _norm(text: str) -> str:
+    """Compare transcripts by their words only (case and punctuation differ between interim and final)."""
+    return " ".join("".join(c.lower() if c.isalnum() or c.isspace() or c == "'" else " " for c in text).split())
+
+
+PLAYBACK_MARGIN_MS = 350.0  # network + client buffering slack when estimating "bot still audible"
+
+
+@dataclass
+class Pending:
+    """A pause the VAD reported, waiting for its transcript and/or end-of-turn."""
+
+    utt_id: int
+    pause_idx: int
+    last_voiced_seq: int
+    last_voiced_t: float
+    t_pause: float
+    stopped: bool = False
+    t_stop: float | None = None
+
+
+@dataclass(eq=False)
+class Turn:
+    id: int
+    utt_id: int | None
+    pause_idx: int | None
+    user_text: str
+    speech_end_seq: int
+    speculative: bool
+    frames: list[Keyframe] = field(default_factory=list)
+    messages: list[dict] = field(default_factory=list)
+    committed: bool = False
+    task: asyncio.Task | None = None
+    full_text: str = ""
+    spoken_chunks: list[str] = field(default_factory=list)
+    pending_audio: list[bytes] = field(default_factory=list)
+    pending_text: list[str] = field(default_factory=list)
+    audio_ms: float = 0.0  # answer audio sent so far
+    t_first_audio_out: float | None = None  # first audio of the *answer*
+    t_first_sound: float | None = None  # first audio of any kind (acknowledgment or answer)
+    sound_ms: float = 0.0  # all audio sent (acknowledgment + answer)
+    ack_ms: float = 0.0
+    finished: bool = False
+    error: str | None = None
+    provisional: bool = False  # started from a live (interim) transcript; waiting for the final one
+    history_idx: int | None = None
+    trace: dict[str, Any] = field(default_factory=dict)
+
+
+class Orchestrator:
+    def __init__(
+        self,
+        bus: EventBus,
+        llm: LLMClient,
+        tts: TTSEngine,
+        vision: VisualBuffer,
+        s: Settings,
+        cancelled_turns: set[int],
+        ack=None,
+    ):
+        self.bus = bus
+        self.llm = llm
+        self.tts = tts
+        self._last_warm = 0.0
+        self.vision = vision
+        self.s = s
+        self.cancelled = cancelled_turns  # shared with the transport writer (drops audio instantly)
+        self.ack = ack  # AckLibrary or None
+        self.history: list[dict] = []
+        self.turn_counter = 0
+        self.active: Turn | None = None
+        self.pending: Pending | None = None
+        self.utt_onsets: dict[int, float] = {}
+        self.cur_utt: int | None = None  # utterance currently being spoken (for interim speculation)
+        self.speaking_until = 0.0
+        self.bot_speaking = False
+
+    # ================================================================ loop
+    async def run(self) -> None:
+        sub = self.bus.subscribe(
+            SpeechStarted, SpeechPaused, SpeechResumed, SpeechStopped, UserTranscript, TextInput, ClientMessage,
+            TranscriptInterim,
+        )
+        while True:
+            ev = await sub.get(timeout=0.05)
+            if ev is not None:
+                try:
+                    self.handle(ev)
+                except Exception:
+                    log.exception("orchestrator failed handling %s", type(ev).__name__)
+            self._check_playback_done()
+
+    def handle(self, ev) -> None:
+        if isinstance(ev, SpeechStarted):
+            self.utt_onsets[ev.utt_id] = ev.onset_t
+            self.cur_utt = ev.utt_id
+            self._warm_connections()
+            if self._bot_busy():
+                self._barge_in(t_detect=ev.t, t_onset=ev.onset_t)
+            elif self.active is not None and not self.active.committed:
+                self._discard(self.active, "new-utterance")
+            self.pending = None
+
+        elif isinstance(ev, SpeechPaused):
+            self.pending = Pending(ev.utt_id, ev.pause_idx, ev.last_voiced_seq, ev.last_voiced_t, ev.t)
+
+        elif isinstance(ev, SpeechResumed):
+            if self.active is not None and not self.active.committed and self.active.utt_id == ev.utt_id:
+                self._discard(self.active, "user-resumed")
+            self.pending = None
+
+        elif isinstance(ev, SpeechStopped):
+            p = self.pending
+            if p is not None and p.utt_id == ev.utt_id:
+                p.stopped, p.t_stop = True, ev.t
+                a = self.active
+                if a is not None and not a.committed and a.utt_id == p.utt_id and a.pause_idx == p.pause_idx:
+                    self._commit(a, ev.t)
+                # else: the transcript hasn't arrived yet; it will start an already-committed turn
+
+        elif isinstance(ev, UserTranscript):
+            p = self.pending
+            if p is None or p.utt_id != ev.utt_id or p.pause_idx != ev.pause_idx:
+                return  # stale (user resumed, or a newer pause exists)
+            a = self.active
+            if a is not None and a.provisional and not a.committed and _norm(a.user_text) == _norm(ev.text):
+                self._adopt(a, p, ev)  # the reply started from the live transcript was right: keep it
+                return
+            if not ev.text.strip():
+                if a is not None and a.provisional and not a.committed:
+                    self._discard(a, "final-transcript-empty")
+                if p.stopped:  # noise / cough: nothing was said
+                    self.pending = None
+                return
+            turn = self._start_turn(ev.text, p, t_transcript=ev.t, asr_ms=ev.asr_ms)
+            if p.stopped:
+                self._commit(turn, p.t_stop or ev.t)
+
+        elif isinstance(ev, TranscriptInterim):
+            self._on_interim(ev)
+
+        elif isinstance(ev, TextInput):
+            if self._bot_busy():
+                self._barge_in(t_detect=ev.t, t_onset=ev.t)
+            elif self.active is not None and not self.active.committed:
+                self._discard(self.active, "text-input")
+            turn = self._start_turn(ev.text, None, t_transcript=ev.t, asr_ms=0.0)
+            self._commit(turn, ev.t)
+
+        elif isinstance(ev, ClientMessage):
+            d = ev.data
+            if d.get("type") == "playback_ended" and self.active is not None and d.get("turn_id") == self.active.id:
+                if self.active.task is not None and self.active.task.done():
+                    self.speaking_until = 0.0
+
+    # ===================================================== think while listening
+    def _on_interim(self, ev: TranscriptInterim) -> None:
+        """Start the reply from the live transcript once it reads like a finished sentence.
+
+        Normally the reply starts at the first pause, after the speech-to-text service has
+        returned the *final* words (one more network round trip). If the live transcript
+        already ends with ? . or !, we start now. The reply is only spoken if the final
+        transcript turns out to be the same (see _adopt); otherwise it is discarded."""
+        if not self.s.speculate_on_interim or self.cur_utt is None:
+            return
+        text = ev.text.strip()
+        a = self.active
+        if a is not None and a.provisional and not a.committed:
+            if _norm(a.user_text) == _norm(text):
+                return  # same words (maybe new punctuation): keep going
+            self._discard(a, "live-transcript-changed")  # the user kept talking
+            a = None
+        if not text or text[-1] not in "?.!" or len(_norm(text).split()) < 2:
+            return
+        if self._bot_busy() or (a is not None and not a.committed):
+            return  # the bot is talking, or a reply for this utterance is already running
+        p = Pending(self.cur_utt, -1, -1, now_ms(), now_ms())
+        turn = self._start_turn(text, p, t_transcript=ev.t, asr_ms=0.0)
+        turn.provisional = True
+        turn.trace["interim_start"] = True
+
+    def _adopt(self, turn: Turn, p: Pending, ev: UserTranscript) -> None:
+        """The final transcript matches the live one the reply was started from."""
+        turn.provisional = False
+        turn.utt_id, turn.pause_idx, turn.speech_end_seq = p.utt_id, p.pause_idx, p.last_voiced_seq
+        turn.trace.update(t_last_voiced=p.last_voiced_t, t_pause=p.t_pause, t_transcript=ev.t,
+                          asr_call_ms=round(ev.asr_ms, 1), interim_adopted=True)
+        if p.stopped:
+            self._commit(turn, p.t_stop or ev.t)
+        else:
+            self._publish_trace(turn)
+
+    # ======================================================= turn lifecycle
+    def _start_turn(self, text: str, p: Pending | None, t_transcript: float, asr_ms: float) -> Turn:
+        if self.active is not None and not self.active.committed:
+            self._discard(self.active, "superseded")
+        self.turn_counter += 1
+        speculative = p is not None and not p.stopped
+        turn = Turn(
+            id=self.turn_counter,
+            utt_id=p.utt_id if p else None,
+            pause_idx=p.pause_idx if p else None,
+            user_text=text,
+            speech_end_seq=p.last_voiced_seq if p else -1,
+            speculative=speculative,
+        )
+        onset = self.utt_onsets.get(p.utt_id) if p else None
+        frames, frame_info = self.vision.select_for_turn(onset)
+        turn.frames = frames
+        turn.messages = self._build_messages(text, frames)  # built now, before _commit() touches history
+        turn.trace.update(
+            turn_id=turn.id,
+            user_text=text,
+            source="voice" if p else "text",
+            speculative_start=speculative,
+            t_last_voiced=p.last_voiced_t if p else t_transcript,
+            t_pause=p.t_pause if p else None,
+            t_transcript=t_transcript,
+            asr_call_ms=round(asr_ms, 1),
+            frame_reasons=[f.reason for f in frames],
+            **frame_info,
+        )
+        turn.task = asyncio.create_task(self._run_turn(turn), name=f"turn-{turn.id}")
+        turn.task.add_done_callback(lambda _t, turn=turn: self._on_task_done(turn))
+        self.active = turn
+        self._publish_trace(turn)
+        return turn
+
+    def _commit(self, turn: Turn, t_stop: float) -> None:
+        if turn.committed:
+            return
+        turn.committed = True
+        turn.trace.update(t_stop=t_stop, t_commit=now_ms())
+        self.pending = None
+        self.history.append({"role": "user", "content": turn.user_text})
+        self.bus.publish(
+            TurnCommitted(
+                turn_id=turn.id,
+                speech_end_seq=turn.speech_end_seq,
+                user_text=turn.user_text,
+                speculative=turn.speculative,
+                n_frames=len(turn.frames),
+            )
+        )
+        for txt in turn.pending_text:
+            self.bus.publish(BotText(turn_id=turn.id, text=txt))
+        turn.pending_text.clear()
+        buffered, turn.pending_audio = turn.pending_audio, []
+        for pcm in buffered:
+            self._emit_audio(turn, pcm)
+        if self.ack is not None and self.ack.ready and turn.t_first_audio_out is None:
+            asyncio.get_running_loop().call_later(self.s.ack_after_ms / 1000.0, self._maybe_ack, turn)
+        self._publish_trace(turn)
+        if turn.finished:
+            self._finish_committed(turn)
+
+    async def _run_turn(self, turn: Turn) -> None:
+        tr = turn.trace
+        messages = turn.messages
+        chunks: asyncio.Queue[str | None] = asyncio.Queue()
+
+        async def produce() -> None:
+            chunker = SpeechChunker()
+            try:
+                tr["t_llm_request"] = now_ms()
+                async for delta in self.llm.stream(messages):
+                    if "t_llm_first_token" not in tr:
+                        tr["t_llm_first_token"] = now_ms()
+                    turn.full_text += delta
+                    self._emit_text(turn, delta)
+                    for c in chunker.push(delta):
+                        self._chunk_ready(turn, c)
+                        chunks.put_nowait(c)
+                for c in chunker.flush():
+                    self._chunk_ready(turn, c)
+                    chunks.put_nowait(c)
+                tr["t_llm_done"] = now_ms()
+            finally:
+                chunks.put_nowait(None)  # always unblock the TTS side
+
+        async def chunk_iter():
+            while (c := await chunks.get()) is not None:
+                turn.spoken_chunks.append(c)
+                yield c
+
+        producer = asyncio.create_task(produce())
+        try:
+            async for pcm in self.tts.synthesize(chunk_iter()):
+                if "t_tts_first_audio" not in tr:
+                    tr["t_tts_first_audio"] = now_ms()
+                    self._publish_trace(turn)
+                self._emit_audio(turn, pcm)
+            await producer  # re-raises LLM errors
+            tr["t_tts_done"] = now_ms()
+        finally:
+            if not producer.done():
+                producer.cancel()
+
+    def _chunk_ready(self, turn: Turn, chunk: str) -> None:
+        if "t_first_chunk" not in turn.trace:
+            turn.trace["t_first_chunk"] = now_ms()
+            turn.trace["first_chunk_text"] = chunk
+
+    def _on_task_done(self, turn: Turn) -> None:
+        if turn.task is None or turn.task.cancelled():
+            return
+        exc = turn.task.exception()
+        if exc is not None:
+            turn.error = f"{type(exc).__name__}: {exc}"
+            log.error("turn %s failed: %s", turn.id, turn.error)
+            self.bus.publish(ErrorEvent(source="turn", message=turn.error))
+        turn.finished = True
+        turn.trace["t_done"] = now_ms()
+        if turn.committed:
+            self._finish_committed(turn)
+
+    def _finish_committed(self, turn: Turn) -> None:
+        if turn.id in self.cancelled:
+            return
+        turn.trace["bot_text"] = turn.full_text.strip()
+        turn.trace["audio_ms"] = round(turn.audio_ms, 1)
+        if turn.full_text.strip() and turn.error is None:
+            turn.history_idx = len(self.history)
+            self.history.append({"role": "assistant", "content": turn.full_text.strip()})
+        self.bus.publish(TurnEnded(turn_id=turn.id, interrupted=False, error=turn.error))
+        self._publish_trace(turn)
+
+    def _discard(self, turn: Turn, reason: str) -> None:
+        """Throw away an uncommitted (speculative) turn. Nothing was sent to the client."""
+        self.cancelled.add(turn.id)
+        if turn.task is not None and not turn.task.done():
+            turn.task.cancel()
+        turn.trace["discarded"] = reason
+        self._publish_trace(turn)
+        if self.active is turn:
+            self.active = None
+
+    # =============================================================== barge-in
+    def _bot_busy(self) -> bool:
+        t = self.active
+        if t is None or not t.committed:
+            return False
+        return (t.task is not None and not t.task.done()) or now_ms() < self.speaking_until
+
+    def _barge_in(self, t_detect: float, t_onset: float) -> None:
+        turn = self.active
+        if turn is None:
+            return
+        self.cancelled.add(turn.id)  # transport drops any queued audio for this turn
+        self.bus.publish(Interrupt(turn_id=turn.id))  # client flushes its playback buffer
+        running = turn.task is not None and not turn.task.done()
+        if running:
+            turn.task.cancel()  # stops LLM streaming and TTS synthesis
+        turn.trace.update(interrupted=True, t_barge_onset=t_onset, t_barge_detect=t_detect, generation_running=running)
+
+        # Keep only (roughly) what the user actually heard in the conversation history.
+        heard = self._heard_text(turn)
+        entry = {"role": "assistant", "content": (heard + " [interrupted by the user]").strip()}
+        if turn.history_idx is not None:
+            self.history[turn.history_idx] = entry
+        elif heard:
+            self.history.append(entry)
+
+        self.active = None
+        self.speaking_until = 0.0
+        self._set_bot_speaking(False)
+        asyncio.create_task(self._after_cancel(turn, running))
+
+    def _warm_connections(self) -> None:
+        """The user just started talking: make sure the model and speech connections are open.
+
+        Servers close idle connections (often after only a few seconds), and reopening one costs
+        two extra network round trips, which from far away is ~0.5 s on the critical path.
+        Re-warming while the user is still speaking moves that cost off the clock."""
+        t = now_ms()
+        if t - self._last_warm < 2000:
+            return
+        self._last_warm = t
+        asyncio.create_task(self.tts.warmup())
+        asyncio.create_task(self.llm.warmup())
+
+    async def _after_cancel(self, turn: Turn, running: bool) -> None:
+        if running and turn.task is not None:
+            await asyncio.wait([turn.task])  # wait for cancellation to complete (doesn't raise)
+        turn.trace["t_cancelled"] = now_ms()
+        self.bus.publish(TurnEnded(turn_id=turn.id, interrupted=True))
+        self._publish_trace(turn)
+        # Cancelling may have closed pooled connections: re-open them before the next turn.
+        asyncio.create_task(self.tts.warmup())
+        asyncio.create_task(self.llm.warmup())
+
+    def _heard_text(self, turn: Turn) -> str:
+        if turn.t_first_audio_out is None or turn.audio_ms <= 0:
+            return ""
+        # the answer starts playing after any acknowledgment clip has finished
+        start = max(turn.t_first_audio_out, (turn.t_first_sound or turn.t_first_audio_out) + turn.ack_ms)
+        played = max(0.0, now_ms() - start)
+        frac = min(1.0, played / turn.audio_ms)
+        text = turn.full_text.strip()
+        cut = int(len(text) * frac)
+        while 0 < cut < len(text) and not text[cut].isspace():
+            cut += 1
+        return text[:cut].strip()
+
+    def _check_playback_done(self) -> None:
+        t = self.active
+        if t is None or not t.committed or t.task is None or not t.task.done():
+            return
+        if now_ms() >= self.speaking_until:
+            self.active = None
+            self._set_bot_speaking(False)
+
+    # ================================================================ output
+    def _emit_text(self, turn: Turn, delta: str) -> None:
+        if turn.committed:
+            self.bus.publish(BotText(turn_id=turn.id, text=delta))
+        else:
+            turn.pending_text.append(delta)
+
+    def _emit_audio(self, turn: Turn, pcm: bytes) -> None:
+        if turn.id in self.cancelled:
+            return
+        if not turn.committed:
+            turn.pending_audio.append(pcm)  # speculative: hold until end-of-turn is confirmed
+            return
+        now = now_ms()
+        if turn.t_first_audio_out is None:
+            turn.t_first_audio_out = now
+            turn.trace["t_first_audio_out"] = now
+        dur = pcm_duration_ms(pcm, self.tts.sample_rate)
+        turn.audio_ms += dur
+        self._sound_out(turn, now, dur)
+        self.bus.publish(BotAudio(turn_id=turn.id, pcm=pcm))
+
+    def _sound_out(self, turn: Turn, now: float, dur: float) -> None:
+        """Book-keeping for anything audible: 'bot speaking' state and its expected end."""
+        if turn.t_first_sound is None:
+            turn.t_first_sound = now
+            self._set_bot_speaking(True)
+        turn.sound_ms += dur
+        self.speaking_until = turn.t_first_sound + turn.sound_ms + PLAYBACK_MARGIN_MS
+
+    def _maybe_ack(self, turn: Turn) -> None:
+        """Play an acknowledgment clip if the answer still has no audio (see app/ack.py)."""
+        if turn.id in self.cancelled or self.active is not turn or turn.t_first_sound is not None:
+            return
+        if turn.finished and not turn.full_text.strip():
+            return  # nothing will follow (error/empty answer): don't say "Hmm." into silence
+        pcm = self.ack.pick()
+        if not pcm:
+            return
+        now = now_ms()
+        dur = pcm_duration_ms(pcm, self.tts.sample_rate)
+        turn.ack_ms = dur
+        turn.trace.update(t_ack_out=now, ack_ms=round(dur, 1))
+        self._sound_out(turn, now, dur)
+        self.bus.publish(BotAudio(turn_id=turn.id, pcm=pcm, kind="ack"))
+        self._publish_trace(turn)
+
+    def _set_bot_speaking(self, speaking: bool) -> None:
+        if speaking != self.bot_speaking:
+            self.bot_speaking = speaking
+            self.bus.publish(BotSpeaking(speaking=speaking))
+
+    def _publish_trace(self, turn: Turn) -> None:
+        self.bus.publish(TurnTraceUpdate(turn_id=turn.id, data=dict(turn.trace)))
+
+    # =============================================================== prompting
+    def _build_messages(self, user_text: str, frames: list[Keyframe]) -> list[dict]:
+        msgs: list[dict] = [{"role": "system", "content": self.s.system_prompt}]
+        msgs += self.history[-2 * self.s.history_turns :]
+        content: list[dict] = []
+        if frames:
+            now = now_ms()
+            ages = ", ".join(f"{(now - f.t) / 1000:.1f}s ago" for f in frames)
+            content.append(
+                {
+                    "type": "text",
+                    "text": f"[Live camera: {len(frames)} frame(s), oldest to newest, captured {ages}. The last one is the current view.]",
+                }
+            )
+            for f in frames:
+                image_url: dict[str, Any] = {"url": f"data:image/jpeg;base64,{f.b64}"}
+                if self.s.vlm_image_detail:
+                    image_url["detail"] = self.s.vlm_image_detail
+                content.append({"type": "image_url", "image_url": image_url})
+        content.append({"type": "text", "text": user_text})
+        msgs.append({"role": "user", "content": content})
+        return msgs

@@ -1,0 +1,11 @@
+{
+  "name": "multimodal-voice-agent",
+  "image": "mcr.microsoft.com/devcontainers/python:3.12",
+  "postCreateCommand": "pip install -r requirements.txt && cp -n .env.example .env",
+  "forwardPorts": [8000],
+  "portsAttributes": { "8000": { "label": "voice agent", "onAutoForward": "notify" } },
+  "secrets": {
+    "DEEPGRAM_API_KEY": { "description": "Deepgram key (speech in/out, Flux)", "documentationUrl": "https://console.deepgram.com" },
+    "VLM_API_KEY": { "description": "Google AI Studio key for Gemini", "documentationUrl": "https://aistudio.google.com/apikey" }
+  }
+}

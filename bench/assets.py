@@ -1,0 +1,106 @@
+"""Test assets: images with known content, question audio, synthetic speech."""
+from __future__ import annotations
+
+import io
+import json
+import math
+from pathlib import Path
+
+import numpy as np
+from PIL import Image, ImageDraw, ImageFont
+
+DATA = Path(__file__).resolve().parent / "data"
+W, H = 512, 384
+
+CASES = [
+    {"id": "color", "images": [["red_circle.jpg", 0]], "question": "What color is the shape you can see?", "expect": ["red"]},
+    {"id": "shape", "images": [["blue_square.jpg", 0]], "question": "What shape is on the screen?", "expect": ["square"]},
+    {"id": "digit", "images": [["digit_7.jpg", 0]], "question": "What number am I showing you?", "expect": ["7", "seven"]},
+    {"id": "word", "images": [["word_hello.jpg", 0]], "question": "What word is written here?", "expect": ["hello"]},
+    {"id": "count", "images": [["three_circles.jpg", 0]], "question": "How many circles can you see?", "expect": ["3", "three"]},
+    {
+        # The scene changes ~0.6 s before the question ends: tests real-time grounding.
+        "id": "scene_change",
+        "images": [["green_triangle.jpg", 0], ["yellow_star.jpg", 1.6]],
+        "question": "What do you see right now?",
+        "expect": ["star", "yellow"],
+    },
+]
+INTERRUPT_TEXT = "Wait, stop. Actually, tell me something else."
+
+
+def _font(size: int):
+    try:
+        return ImageFont.load_default(size=size)  # Pillow >= 10.1 ships a scalable default font
+    except TypeError:  # pragma: no cover - old Pillow
+        for name in ("DejaVuSans-Bold.ttf", "arialbd.ttf", "Arial.ttf"):
+            try:
+                return ImageFont.truetype(name, size)
+            except OSError:
+                pass
+        return ImageFont.load_default()
+
+
+def background(seed: int = 1) -> Image.Image:
+    """A desk-like scene: wooden gradient + a few static objects."""
+    y = np.linspace(0, 1, H)[:, None]
+    base = np.stack([150 - 40 * y + 0 * np.ones((H, W)), 120 - 35 * y + 0 * np.ones((H, W)), 95 - 30 * y + 0 * np.ones((H, W))], axis=-1)
+    img = Image.fromarray(np.clip(base, 0, 255).astype(np.uint8))
+    d = ImageDraw.Draw(img)
+    d.rectangle((20, 20, 120, 80), fill=(70, 70, 75))  # "monitor stand"
+    d.rectangle((400, 300, 500, 370), fill=(200, 200, 190))  # "notepad"
+    return img
+
+
+def star(cx, cy, r_out, r_in, n=5):
+    pts = []
+    for i in range(2 * n):
+        r = r_out if i % 2 == 0 else r_in
+        a = math.pi / 2 + i * math.pi / n
+        pts.append((cx + r * math.cos(a), cy - r * math.sin(a)))
+    return pts
+
+
+def make_images() -> dict[str, Image.Image]:
+    out = {}
+
+    def canvas():
+        img = background()
+        return img, ImageDraw.Draw(img)
+
+    img, d = canvas(); d.ellipse((171, 107, 341, 277), fill=(215, 30, 35)); out["red_circle.jpg"] = img
+    img, d = canvas(); d.rectangle((176, 112, 336, 272), fill=(30, 70, 210)); out["blue_square.jpg"] = img
+    img, d = canvas(); d.polygon([(256, 100), (170, 280), (342, 280)], fill=(30, 170, 60)); out["green_triangle.jpg"] = img
+    img, d = canvas(); d.polygon(star(256, 192, 95, 40), fill=(240, 210, 20)); out["yellow_star.jpg"] = img
+    img, d = canvas(); d.rectangle((166, 72, 346, 312), fill=(250, 250, 250)); d.text((256, 192), "7", fill=(10, 10, 10), font=_font(200), anchor="mm"); out["digit_7.jpg"] = img
+    img, d = canvas(); d.rectangle((96, 132, 416, 252), fill=(250, 250, 250)); d.text((256, 192), "HELLO", fill=(10, 10, 10), font=_font(80), anchor="mm"); out["word_hello.jpg"] = img
+    img, d = canvas()
+    for cx in (150, 256, 362):
+        d.ellipse((cx - 45, 147, cx + 45, 237), fill=(230, 120, 20))
+    out["three_circles.jpg"] = img
+    return out
+
+
+def to_jpeg(img: Image.Image, quality: int = 75) -> bytes:
+    b = io.BytesIO()
+    img.save(b, "JPEG", quality=quality)
+    return b.getvalue()
+
+
+def synthetic_speech(seconds: float, sr: int = 16000, seed: int = 0) -> np.ndarray:
+    """Speech-like noise (syllable-rate amplitude modulation). Triggers the *energy* VAD only;
+    Silero correctly ignores it. Used for offline/mock runs."""
+    rng = np.random.default_rng(seed)
+    n = int(seconds * sr)
+    t = np.arange(n) / sr
+    env = 0.55 + 0.45 * np.sin(2 * np.pi * 4.0 * t)
+    x = rng.normal(0, 0.12, n) * env
+    fade = np.minimum(1.0, np.minimum(t, seconds - t) * 20)
+    return (x * fade).astype(np.float32)
+
+
+def write_images() -> None:
+    DATA.mkdir(parents=True, exist_ok=True)
+    for name, img in make_images().items():
+        img.save(DATA / name, "JPEG", quality=85)
+    (DATA / "cases.json").write_text(json.dumps({"cases": CASES, "interrupt_text": INTERRUPT_TEXT}, indent=2))

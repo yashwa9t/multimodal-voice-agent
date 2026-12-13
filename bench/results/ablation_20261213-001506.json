@@ -1,0 +1,302 @@
+[
+  {
+    "config": "baseline (no speculation)",
+    "settings": {
+      "VAD_EAGER_PAUSE_MS": "0"
+    },
+    "runs": 12,
+    "failed": 0,
+    "accuracy": "12/12",
+    "client_ttfab_ms": {
+      "n": 12,
+      "mean": 2571.5,
+      "p50": 2680.7,
+      "p90": 3019.6,
+      "p95": 3106.4,
+      "min": 1777.3,
+      "max": 3185.1,
+      "std": 379.4
+    },
+    "client_first_sound_ms": {
+      "n": 12,
+      "mean": 2571.5,
+      "p50": 2680.7,
+      "p90": 3019.6,
+      "p95": 3106.4,
+      "min": 1777.3,
+      "max": 3185.1,
+      "std": 379.4
+    },
+    "ttfab_server_ms": {
+      "n": 12,
+      "mean": 2570.9,
+      "p50": 2680.6,
+      "p90": 3017.8,
+      "p95": 3104.5,
+      "min": 1776.0,
+      "max": 3183.2,
+      "std": 379.1
+    },
+    "first_sound_server_ms": {
+      "n": 12,
+      "mean": 2570.9,
+      "p50": 2680.6,
+      "p90": 3017.8,
+      "p95": 3104.5,
+      "min": 1776.0,
+      "max": 3183.2,
+      "std": 379.1
+    },
+    "llm_ttft_ms": {
+      "n": 12,
+      "mean": 1071.4,
+      "p50": 1148.7,
+      "p90": 1276.6,
+      "p95": 1385.0,
+      "min": 683.1,
+      "max": 1513.9,
+      "std": 233.5
+    },
+    "tts_ttfb_ms": {
+      "n": 12,
+      "mean": 862.3,
+      "p50": 917.2,
+      "p90": 1149.2,
+      "p95": 1190.8,
+      "min": 303.2,
+      "max": 1234.0,
+      "std": 271.2
+    },
+    "vad_endpoint_ms": {
+      "n": 12,
+      "mean": 320.6,
+      "p50": 319.3,
+      "p90": 331.3,
+      "p95": 339.1,
+      "min": 296.0,
+      "max": 348.6,
+      "std": 12.9
+    }
+  },
+  {
+    "config": "+ speculative start",
+    "settings": {},
+    "runs": 12,
+    "failed": 0,
+    "accuracy": "12/12",
+    "client_ttfab_ms": {
+      "n": 12,
+      "mean": 2340.9,
+      "p50": 2274.8,
+      "p90": 2875.4,
+      "p95": 2988.9,
+      "min": 1494.0,
+      "max": 3097.4,
+      "std": 417.1
+    },
+    "client_first_sound_ms": {
+      "n": 12,
+      "mean": 2340.9,
+      "p50": 2274.8,
+      "p90": 2875.4,
+      "p95": 2988.9,
+      "min": 1494.0,
+      "max": 3097.4,
+      "std": 417.1
+    },
+    "ttfab_server_ms": {
+      "n": 12,
+      "mean": 2340.5,
+      "p50": 2275.1,
+      "p90": 2875.3,
+      "p95": 2988.6,
+      "min": 1493.0,
+      "max": 3096.7,
+      "std": 417.1
+    },
+    "first_sound_server_ms": {
+      "n": 12,
+      "mean": 2340.5,
+      "p50": 2275.1,
+      "p90": 2875.3,
+      "p95": 2988.6,
+      "min": 1493.0,
+      "max": 3096.7,
+      "std": 417.1
+    },
+    "llm_ttft_ms": {
+      "n": 12,
+      "mean": 1023.7,
+      "p50": 890.8,
+      "p90": 1419.6,
+      "p95": 1541.7,
+      "min": 723.1,
+      "max": 1670.3,
+      "std": 293.4
+    },
+    "tts_ttfb_ms": {
+      "n": 12,
+      "mean": 802.2,
+      "p50": 889.8,
+      "p90": 937.8,
+      "p95": 940.5,
+      "min": 297.4,
+      "max": 942.6,
+      "std": 225.6
+    },
+    "vad_endpoint_ms": {
+      "n": 12,
+      "mean": 319.9,
+      "p50": 318.6,
+      "p90": 329.9,
+      "p95": 331.9,
+      "min": 308.9,
+      "max": 333.3,
+      "std": 6.2
+    }
+  },
+  {
+    "config": "+ low-res images",
+    "settings": {
+      "VLM_MEDIA_RESOLUTION": "low",
+      "VISION_MAX_FRAMES_PER_TURN": "2"
+    },
+    "runs": 12,
+    "failed": 0,
+    "accuracy": "11/12",
+    "client_ttfab_ms": {
+      "n": 12,
+      "mean": 2148.4,
+      "p50": 2214.7,
+      "p90": 2412.8,
+      "p95": 2499.7,
+      "min": 1507.7,
+      "max": 2601.4,
+      "std": 286.9
+    },
+    "client_first_sound_ms": {
+      "n": 12,
+      "mean": 2148.4,
+      "p50": 2214.7,
+      "p90": 2412.8,
+      "p95": 2499.7,
+      "min": 1507.7,
+      "max": 2601.4,
+      "std": 286.9
+    },
+    "ttfab_server_ms": {
+      "n": 12,
+      "mean": 2148.4,
+      "p50": 2214.1,
+      "p90": 2412.7,
+      "p95": 2499.8,
+      "min": 1505.8,
+      "max": 2602.3,
+      "std": 287.4
+    },
+    "first_sound_server_ms": {
+      "n": 12,
+      "mean": 2148.4,
+      "p50": 2214.1,
+      "p90": 2412.7,
+      "p95": 2499.8,
+      "min": 1505.8,
+      "max": 2602.3,
+      "std": 287.4
+    },
+    "llm_ttft_ms": {
+      "n": 12,
+      "mean": 807.9,
+      "p50": 747.0,
+      "p90": 1008.7,
+      "p95": 1112.7,
+      "min": 547.5,
+      "max": 1230.6,
+      "std": 177.7
+    },
+    "tts_ttfb_ms": {
+      "n": 12,
+      "mean": 834.1,
+      "p50": 944.5,
+      "p90": 1009.3,
+      "p95": 1024.2,
+      "min": 307.7,
+      "max": 1037.1,
+      "std": 241.2
+    },
+    "vad_endpoint_ms": {
+      "n": 12,
+      "mean": 319.1,
+      "p50": 318.9,
+      "p90": 324.4,
+      "p95": 327.1,
+      "min": 304.2,
+      "max": 330.3,
+      "std": 6.0
+    }
+  },
+  {
+    "config": "+ Flux turn detection",
+    "settings": {
+      "VLM_MEDIA_RESOLUTION": "low",
+      "VISION_MAX_FRAMES_PER_TURN": "2",
+      "TURN_DETECTOR": "flux"
+    },
+    "runs": 12,
+    "failed": 0,
+    "accuracy": "0/12",
+    "client_ttfab_ms": {},
+    "client_first_sound_ms": {},
+    "ttfab_server_ms": {},
+    "first_sound_server_ms": {},
+    "llm_ttft_ms": {},
+    "tts_ttfb_ms": {},
+    "vad_endpoint_ms": {
+      "n": 12,
+      "mean": 437.4,
+      "p50": 429.2,
+      "p90": 565.5,
+      "p95": 574.4,
+      "min": 315.4,
+      "max": 580.9,
+      "std": 81.5
+    }
+  },
+  {
+    "config": "+ instant acknowledgment",
+    "settings": {
+      "VLM_MEDIA_RESOLUTION": "low",
+      "VISION_MAX_FRAMES_PER_TURN": "2",
+      "TURN_DETECTOR": "flux",
+      "ACK_ENABLED": "true"
+    },
+    "runs": 12,
+    "failed": 0,
+    "accuracy": "0/12",
+    "client_ttfab_ms": {},
+    "client_first_sound_ms": {},
+    "ttfab_server_ms": {},
+    "first_sound_server_ms": {
+      "n": 12,
+      "mean": 459.1,
+      "p50": 437.9,
+      "p90": 620.3,
+      "p95": 630.6,
+      "min": 346.0,
+      "max": 632.1,
+      "std": 96.4
+    },
+    "llm_ttft_ms": {},
+    "tts_ttfb_ms": {},
+    "vad_endpoint_ms": {
+      "n": 12,
+      "mean": 454.1,
+      "p50": 431.6,
+      "p90": 617.2,
+      "p95": 627.7,
+      "min": 341.1,
+      "max": 628.9,
+      "std": 96.9
+    }
+  }
+]

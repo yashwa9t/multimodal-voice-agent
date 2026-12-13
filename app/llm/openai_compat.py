@@ -1,0 +1,117 @@
+"""Streaming chat completions against any OpenAI-compatible endpoint.
+
+Works with Gemini (generativelanguage.googleapis.com/v1beta/openai/), OpenAI,
+Groq, OpenRouter, Together, a local vLLM or Ollama server... Images go in as
+base64 data URLs inside `image_url` content parts.
+
+Latency details that matter:
+  * one shared httpx client -> the TCP+TLS connection is reused across turns;
+  * `keepalive_expiry` is long and `warmup()` is called periodically, so the
+    connection is warm when the user speaks (a cold TLS handshake to a far-away
+    region can cost several hundred ms);
+  * HTTP/2 when available, so cancelling a request (barge-in) resets one stream
+    instead of tearing down the connection.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+from typing import AsyncIterator
+
+import httpx
+
+from ..config import Settings
+from .base import LLMClient
+
+log = logging.getLogger("llm")
+
+try:  # HTTP/2 needs the optional `h2` package (installed via httpx[http2])
+    import h2  # noqa: F401
+
+    HTTP2 = True
+except ImportError:  # pragma: no cover
+    HTTP2 = False
+
+
+class LLMError(RuntimeError):
+    pass
+
+
+RETRY_STATUS = {429, 503}  # rate limit (free tiers!) / overloaded
+RETRIES = 2
+RETRY_BACKOFF_S = 0.4
+
+
+class OpenAICompatLLM(LLMClient):
+    name = "openai-compatible"
+
+    def __init__(self, s: Settings):
+        if not s.vlm_api_key:
+            raise ValueError("VLM_PROVIDER=openai needs VLM_API_KEY")
+        self.s = s
+        self.base = s.vlm_base_url.rstrip("/")
+        # Most providers want "Authorization: Bearer <key>"; Google's newer "AQ." keys may
+        # need "x-goog-api-key" instead (VLM_AUTH_HEADER=x-goog-api-key).
+        if s.vlm_auth_header.lower() == "x-goog-api-key":
+            auth = {"x-goog-api-key": s.vlm_api_key}
+        else:
+            auth = {"Authorization": f"Bearer {s.vlm_api_key}"}
+        self.client = httpx.AsyncClient(
+            http2=HTTP2,
+            timeout=httpx.Timeout(30.0, connect=10.0),
+            limits=httpx.Limits(max_keepalive_connections=4, keepalive_expiry=300),
+            headers=auth,
+        )
+
+    async def warmup(self) -> None:
+        try:
+            await self.client.get(f"{self.base}/models", timeout=5.0)
+        except Exception as e:
+            log.debug("warmup failed: %s", e)
+
+    async def stream(self, messages: list[dict]) -> AsyncIterator[str]:
+        body: dict = {
+            "model": self.s.vlm_model,
+            "messages": messages,
+            "stream": True,
+            "max_tokens": self.s.vlm_max_tokens,
+            "temperature": self.s.vlm_temperature,
+        }
+        if self.s.vlm_reasoning_effort:
+            body["reasoning_effort"] = self.s.vlm_reasoning_effort
+        for attempt in range(RETRIES + 1):
+            async with self.client.stream("POST", f"{self.base}/chat/completions", json=body) as r:
+                if r.status_code in RETRY_STATUS and attempt < RETRIES:
+                    await r.aread()  # rate-limited / overloaded: short back-off, then one more try
+                    log.warning("VLM returned %s, retrying", r.status_code)
+                    await asyncio.sleep(RETRY_BACKOFF_S * (attempt + 1))
+                    continue
+                if r.status_code >= 400:
+                    detail = (await r.aread()).decode("utf-8", "replace")[:600]
+                    raise LLMError(f"VLM request failed ({r.status_code}): {detail}")
+                async for delta in self._deltas(r):
+                    yield delta
+                return
+
+    @staticmethod
+    async def _deltas(r) -> AsyncIterator[str]:
+        async for line in r.aiter_lines():
+            if not line.startswith("data:"):
+                continue
+            data = line[5:].strip()
+            if data == "[DONE]":
+                break
+            try:
+                obj = json.loads(data)
+            except json.JSONDecodeError:
+                continue
+            if obj.get("error"):
+                raise LLMError(str(obj["error"])[:600])
+            for choice in obj.get("choices") or []:
+                content = (choice.get("delta") or {}).get("content")
+                if content:
+                    yield content
+
+    async def close(self) -> None:
+        await self.client.aclose()

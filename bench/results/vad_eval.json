@@ -1,0 +1,118 @@
+{
+ "rows": [
+  {
+   "vad": "silero",
+   "noise": "clean",
+   "precision": 0.834,
+   "recall": 0.982,
+   "f1": 0.902,
+   "turns_found": "8/8",
+   "false_starts": 2,
+   "cut_offs": 0,
+   "onset_ms": 99,
+   "pause_ms": 187,
+   "end_ms": 347
+  },
+  {
+   "vad": "silero",
+   "noise": "20 dB SNR",
+   "precision": 0.832,
+   "recall": 0.989,
+   "f1": 0.904,
+   "turns_found": "8/8",
+   "false_starts": 2,
+   "cut_offs": 0,
+   "onset_ms": 100,
+   "pause_ms": 194,
+   "end_ms": 354
+  },
+  {
+   "vad": "silero",
+   "noise": "10 dB SNR",
+   "precision": 0.85,
+   "recall": 0.982,
+   "f1": 0.911,
+   "turns_found": "8/8",
+   "false_starts": 2,
+   "cut_offs": 0,
+   "onset_ms": 123,
+   "pause_ms": 236,
+   "end_ms": 396
+  },
+  {
+   "vad": "silero",
+   "noise": "5 dB SNR",
+   "precision": 0.842,
+   "recall": 0.98,
+   "f1": 0.906,
+   "turns_found": "8/8",
+   "false_starts": 2,
+   "cut_offs": 0,
+   "onset_ms": 123,
+   "pause_ms": 234,
+   "end_ms": 394
+  },
+  {
+   "vad": "energy (baseline)",
+   "noise": "clean",
+   "precision": 0.759,
+   "recall": 0.947,
+   "f1": 0.843,
+   "turns_found": "8/8",
+   "false_starts": 6,
+   "cut_offs": 0,
+   "onset_ms": 93,
+   "pause_ms": 154,
+   "end_ms": 314
+  },
+  {
+   "vad": "energy (baseline)",
+   "noise": "20 dB SNR",
+   "precision": 0.756,
+   "recall": 0.964,
+   "f1": 0.848,
+   "turns_found": "8/8",
+   "false_starts": 6,
+   "cut_offs": 0,
+   "onset_ms": 93,
+   "pause_ms": 154,
+   "end_ms": 314
+  },
+  {
+   "vad": "energy (baseline)",
+   "noise": "10 dB SNR",
+   "precision": 0.342,
+   "recall": 1.0,
+   "f1": 0.51,
+   "turns_found": "0/8",
+   "false_starts": 0,
+   "cut_offs": 0,
+   "onset_ms": null,
+   "pause_ms": null,
+   "end_ms": null
+  },
+  {
+   "vad": "energy (baseline)",
+   "noise": "5 dB SNR",
+   "precision": 0.341,
+   "recall": 1.0,
+   "f1": 0.508,
+   "turns_found": "0/8",
+   "false_starts": 0,
+   "cut_offs": 0,
+   "onset_ms": null,
+   "pause_ms": null,
+   "end_ms": null
+  }
+ ],
+ "false_barge_ins_per_min": [
+  [
+   "silero",
+   0.0
+  ],
+  [
+   "energy (baseline)",
+   15.7
+  ]
+ ]
+}

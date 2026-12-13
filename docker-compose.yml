@@ -1,0 +1,25 @@
+services:
+  agent:
+    build: .
+    ports:
+      - "8000:8000"
+    env_file:
+      - path: .env
+        required: false
+    volumes:
+      - ./metrics:/app/metrics          # per-turn latency logs survive restarts
+      - ./bench/results:/app/bench/results
+    restart: unless-stopped
+
+  # Offline variant (no API keys): docker compose --profile mock up agent-mock
+  agent-mock:
+    profiles: ["mock"]
+    build: .
+    ports:
+      - "8000:8000"
+    environment:
+      ASR_PROVIDER: mock
+      VLM_PROVIDER: mock
+      TTS_PROVIDER: mock
+    volumes:
+      - ./metrics:/app/metrics

@@ -1,0 +1,14 @@
+# Server
+fastapi>=0.110
+uvicorn[standard]>=0.29
+websockets>=13.0
+httpx[http2]>=0.27
+numpy>=1.26
+pillow>=10.0
+onnxruntime>=1.17
+pydantic-settings>=2.2
+
+# Benchmarks / charts / tests
+matplotlib>=3.8
+pytest>=8.0
+espeakng-loader     # offline test voice for bench/eval_vad.py
