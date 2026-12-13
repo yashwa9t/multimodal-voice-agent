@@ -202,6 +202,20 @@ async def detect_route(s: Settings) -> Settings | None:
     return st
 
 
+async def list_gemini_models(s: Settings) -> None:
+    """Which Gemini models can this key call? (Useful when a model name returns 404.)"""
+    async with httpx.AsyncClient(timeout=15, headers={"x-goog-api-key": s.vlm_api_key}) as c:
+        r = await c.get(f"{s.gemini_native_base_url}/models", params={"pageSize": 200})
+    if r.status_code != 200:
+        print("Could not list models:", r.status_code, r.text[:300])
+        return
+    names = [m["name"].split("/")[-1] for m in r.json().get("models", [])
+             if "generateContent" in m.get("supportedGenerationMethods", [])]
+    print("Models your key can use for generateContent (fastest are usually 'flash-lite'):")
+    for n in sorted(names):
+        print("  ", n)
+
+
 async def time_models(s: Settings, models: list[str]) -> dict[str, float]:
     best: dict[str, float] = {}
     msgs = image_messages()
@@ -263,7 +277,27 @@ async def main() -> None:
     s = get_settings()
     ap = argparse.ArgumentParser()
     ap.add_argument("--models", default="", help="comma-separated model ids to time (default: VLM_MODEL)")
+    ap.add_argument("--groq", action="store_true", help="time Groq (GROQ_API_KEY) instead of the VLM in .env")
+    ap.add_argument("--list-models", action="store_true", help="list the Gemini models your Google key can use")
     args = ap.parse_args()
+    if args.list_models:
+        await list_gemini_models(s)
+        return
+    if args.groq or s.vlm_provider == "groq":
+        from app.llm import groq_settings
+
+        if not (s.groq_api_key or s.vlm_api_key.startswith("gsk_")):
+            print("Put GROQ_API_KEY=gsk_... in .env (free key from console.groq.com)")
+            return
+        dg = await check_deepgram(s)
+        g = s.model_copy(update={"vlm_provider": "groq"})
+        print(f"\nGroq, model(s): {args.models or groq_settings(g).vlm_model}")
+        models = [m.strip() for m in args.models.split(",") if m.strip()] or [groq_settings(g).vlm_model]
+        ttfts = await time_models(g, models)
+        latency_doctor(g, dg or {}, ttfts or {})
+        if ttfts:
+            print("\nTo use it: VLM_PROVIDER=groq in .env (keep GROQ_API_KEY), and GROQ_MODEL=<fastest model above>")
+        return
 
     dg = await check_deepgram(s)
     print()

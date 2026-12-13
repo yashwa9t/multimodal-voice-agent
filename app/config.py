@@ -26,7 +26,7 @@ class Settings(BaseSettings):
 
     # --------------------------------------------------------------- providers
     asr_provider: str = "deepgram"  # deepgram | openai | mock
-    vlm_provider: str = "openai"  # openai (= any OpenAI-compatible API) | gemini (Google native API) | mock
+    vlm_provider: str = "openai"  # openai (any OpenAI-compatible API) | gemini (Google native) | groq | mock
     tts_provider: str = "deepgram"  # deepgram | openai | mock
     vad_provider: str = "silero"  # silero | energy
 
@@ -47,6 +47,11 @@ class Settings(BaseSettings):
     vlm_reasoning_effort: str = "minimal"  # sent as `reasoning_effort`; set empty to omit
     vlm_image_detail: str = ""  # OpenAI-style hint ('low' saves tokens on OpenAI); empty = omit
     vlm_auth_header: str = "bearer"  # bearer | x-goog-api-key (some Google "AQ." keys need the latter)
+    # VLM_PROVIDER=groq: Groq's OpenAI-compatible API (very low time-to-first-token). Key from
+    # console.groq.com (starts with gsk_); reasoning is switched off for speed.
+    groq_api_key: str = ""
+    groq_model: str = "qwen/qwen3.8-27b"
+    groq_base_url: str = "https://api.groq.com/openai/v1/"
     # Image detail for Gemini (VLM_PROVIDER=gemini): low = 280 tokens/image on Gemini 3 instead of
     # 1,120 by default. Fewer image tokens = less prefill = faster first token. low|medium|high|'' (default)
     vlm_media_resolution: str = "low"
@@ -133,6 +138,8 @@ def get_settings() -> Settings:
 def config_warnings(s: Settings) -> list[str]:
     """Plain-language warnings about settings that won't do what you probably expect."""
     w = []
+    if s.vlm_provider == "groq" and not (s.groq_api_key or s.vlm_api_key.startswith("gsk_")):
+        w.append("VLM_PROVIDER=groq needs GROQ_API_KEY (from console.groq.com, starts with gsk_).")
     if s.flux_commit_on_eager and s.turn_detector != "flux":
         w.append("FLUX_COMMIT_ON_EAGER only applies with TURN_DETECTOR=flux.")
     if s.turn_detector == "flux" and not s.deepgram_api_key:

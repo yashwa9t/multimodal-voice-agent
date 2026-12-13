@@ -1,0 +1,19 @@
+Deepgram key: OK
+  network round trip to Deepgram: ~26 ms (TCP connect)
+  TTS time-to-first-byte: first=132 ms, warm median=115 ms
+  ASR websocket connect: 93 ms (one-time, at session start)
+  Flux websocket connect: 148 ms -> TURN_DETECTOR=flux is available
+
+Vision-model key looks like: Google (new 'AQ.' format). Trying routes with model gemini-3.5-flash-lite:
+  Native Gemini API (AI Studio key)              OK   1046 ms  The main circle is red, the top-left rectangle is dark gray, and the bottom-right rectangle is light gray.
+  Native Vertex AI express mode                  FAIL        Gemini request failed (403): { "error": { "code": 403, "message": "Agent Platform API has not been used in project 123625065192 before or it is disabled. Enable
+  OpenAI-compatible endpoint + Bearer header     OK    767 ms  There are three shapes: the large brown background, the red circle in the center, a dark gray rectangle in the top-left, and a light gray rectangle in the bottom-right.
+  OpenAI-compatible endpoint + x-goog-api-key    FAIL        VLM request failed (400): [{ "error": { "code": 400, "message": "Missing or invalid Authorization header.", "status": "INVALID_ARGUMENT" } } ]
+
+Works via: Native Gemini API (AI Studio key). Put these lines in your .env:
+  VLM_PROVIDER=gemini
+  GEMINI_NATIVE_BASE_URL=https://generativelanguage.googleapis.com/v1beta
+  VLM_MODEL=gemini-3.5-flash-lite
+
+model                                 TTFT p50  TTFT min  answer
+gemini-2.5-flash-lite                FAILED: Gemini request failed (404): { "error": { "code": 404, "message": "This model models/gemini-2.5-flash-lite is no longer available to new users. Please update yo

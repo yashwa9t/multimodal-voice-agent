@@ -1,0 +1,22 @@
+Deepgram key: OK
+  network round trip to Deepgram: ~86 ms (TCP connect)
+  TTS time-to-first-byte: first=134 ms, warm median=126 ms
+  ASR websocket connect: 209 ms (one-time, at session start)
+  Flux websocket connect: 243 ms -> TURN_DETECTOR=flux is available
+
+Groq, model(s): qwen/qwen3.8-27b
+
+model                                 TTFT p50  TTFT min  answer
+qwen/qwen3.8-27b                          695       695   The shapes are red, dark gray, and light gray.
+
+Latency doctor (estimate from your measurements; the benchmark gives the real number):
+  turn detection (early start)                  160 ms
+  speech-to-text final words                    126 ms
+  vision model first word (qwen/qwen3.8-27b)    695 ms
+  first speakable phrase                         60 ms
+  text-to-speech first audio                    126 ms
+  => answer audio leaves the server after ~1166 ms (over the 500 ms target)
+  Next: try faster vision models with --models, keep VLM_REASONING_EFFORT=minimal, VLM_MEDIA_RESOLUTION=low.
+  Try TURN_DETECTOR=flux: smarter end-of-turn, and no separate speech-to-text round trip.
+
+To use it: VLM_PROVIDER=groq in .env (keep GROQ_API_KEY), and GROQ_MODEL=<fastest model above>

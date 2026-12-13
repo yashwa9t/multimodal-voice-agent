@@ -258,3 +258,22 @@ def test_rate_limited_request_is_retried():
             await llm.close()
 
     asyncio.run(main())
+
+
+def test_groq_settings_and_think_filter():
+    from app.config import Settings
+    from app.llm import groq_settings
+    from app.llm.openai_compat import strip_think
+
+    g = groq_settings(Settings(_env_file=None, vlm_provider="groq", groq_api_key="gsk_x", vlm_model="gemini-3.5-flash-lite"))
+    assert g.vlm_base_url.startswith("https://api.groq.com/") and g.vlm_api_key == "gsk_x"
+    assert g.vlm_model == "qwen/qwen3.8-27b" and g.vlm_reasoning_effort == "none"
+
+    async def run(chunks):
+        async def gen():
+            for c in chunks:
+                yield c
+        return "".join([x async for x in strip_think(gen())])
+
+    assert asyncio.run(run(["<thi", "nk>plan the answer</th", "ink>The mug", " is red."])) == "The mug is red."
+    assert asyncio.run(run(["2 < 3, so ", "yes."])) == "2 < 3, so yes."

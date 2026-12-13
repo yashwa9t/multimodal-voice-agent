@@ -22,6 +22,7 @@ from .asr import ASRProcessor, make_asr
 from .bus import EventBus
 from .config import Settings
 from .events import ErrorEvent
+from .llm import groq_settings
 from .llm.base import LLMClient
 from .metrics import MetricsRecorder
 from .orchestrator import Orchestrator
@@ -81,7 +82,7 @@ class Session:
                 "providers": {
                     "vad": vad_model.name,
                     "asr": "deepgram-flux" if use_flux else s.asr_provider,
-                    "vlm": f"{self.llm.name}:{s.vlm_model}" if s.vlm_provider != "mock" else "mock",
+                    "vlm": "mock" if s.vlm_provider == "mock" else (f"groq:{groq_settings(s).vlm_model}" if s.vlm_provider == "groq" else f"{self.llm.name}:{s.vlm_model}"),
                     "tts": self.tts.name,
                 },
                 "turn_taking": {"detector": s.turn_detector, "eager_pause_ms": s.vad_eager_pause_ms, "end_silence_ms": s.vad_end_silence_ms},

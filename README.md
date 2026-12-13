@@ -29,6 +29,7 @@ webcam + mic ──WebSocket──► VAD ─► streaming ASR ─┐
 | Speculative start | `VAD_EAGER_PAUSE_MS=160` | starts the reply at a short pause; audio held until the turn is confirmed |
 | Low-res images | `VLM_MEDIA_RESOLUTION=low`, `VISION_MAX_FRAMES_PER_TURN=2` | 280 instead of 1,120 tokens per picture on Gemini 3 → faster first token |
 | Smart turn detection | `TURN_DETECTOR=flux` | Deepgram Flux ends turns by understanding words, not just silence; local VAD keeps timing + instant barge-in |
+| Faster vision model | `VLM_PROVIDER=groq` + `GROQ_API_KEY` | Groq-hosted vision model with reasoning off; compare with `python -m scripts.check_providers --groq` |
 | Think while listening | `SPECULATE_ON_INTERIM=true` | starts the reply from the *live* transcript as soon as it reads like a finished sentence; spoken only if the final transcript matches |
 | Speak at early end-of-turn | `FLUX_COMMIT_ON_EAGER=true` | with Flux, starts speaking at EagerEndOfTurn (~0.25 s earlier); if you keep talking, the reply is interrupted like a barge-in |
 | Instant acknowledgment | `ACK_ENABLED=true` | plays a short "Hmm." if the answer isn't ready; reported separately as *first sound* |

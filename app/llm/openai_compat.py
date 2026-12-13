@@ -38,6 +38,32 @@ class LLMError(RuntimeError):
     pass
 
 
+async def strip_think(chunks: AsyncIterator[str]) -> AsyncIterator[str]:
+    """Drop <think>...</think> reasoning that some models put in the answer text, so it is never
+    spoken. Works when a tag is split across streamed chunks."""
+    buf, inside = "", False
+    async for c in chunks:
+        buf += c
+        out = ""
+        while buf:
+            tag = "</think>" if inside else "<think>"
+            i = buf.find(tag)
+            if i >= 0:
+                if not inside:
+                    out += buf[:i]
+                buf, inside = buf[i + len(tag):], not inside
+                continue
+            keep = next((k for k in range(min(len(tag) - 1, len(buf)), 0, -1) if tag.startswith(buf[-k:])), 0)
+            if not inside:
+                out += buf[: len(buf) - keep]
+            buf = buf[len(buf) - keep:]
+            break
+        if out:
+            yield out
+    if buf and not inside:
+        yield buf
+
+
 RETRY_STATUS = {429, 503}  # rate limit (free tiers!) / overloaded
 RETRIES = 2
 RETRY_BACKOFF_S = 0.4
@@ -90,7 +116,7 @@ class OpenAICompatLLM(LLMClient):
                 if r.status_code >= 400:
                     detail = (await r.aread()).decode("utf-8", "replace")[:600]
                     raise LLMError(f"VLM request failed ({r.status_code}): {detail}")
-                async for delta in self._deltas(r):
+                async for delta in strip_think(self._deltas(r)):
                     yield delta
                 return
 
