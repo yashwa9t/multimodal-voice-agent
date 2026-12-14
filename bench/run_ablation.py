@@ -45,7 +45,7 @@ _STEPS: list[tuple[str, dict[str, str], bool]] = [
     ("+ Flux turn detection", {"TURN_DETECTOR": "flux"}, True),
     ("+ think while listening (live transcript)", {"SPECULATE_ON_INTERIM": "true"}, True),
     ("+ describe ahead (text-only question)", {"VISION_MODE": "describe"}, True),
-    ("+ fast text model answers (Groq)", {"ANSWER_PROVIDER": "groq", "ANSWER_MODEL": "llama-3.1-8b-instant"}, True),
+    ("+ fast text model answers (Groq)", {"ANSWER_PROVIDER": "groq", "ANSWER_MODEL": "openai/gpt-oss-20b"}, True),
     ("variant: speak at Flux early end-of-turn", {"FLUX_COMMIT_ON_EAGER": "true"}, False),
     ("variant: instant acknowledgment (first sound only)", {"ACK_ENABLED": "true"}, False),
 ]

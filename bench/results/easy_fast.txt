@@ -1,0 +1,40 @@
+[1/12] color         client=475.7ms server=475.6ms llm=72.4 tts=353.5 correct=True [desc]
+[2/12] shape         client=650.5ms server=649.0ms llm=160.5 tts=377.4 correct=True [desc]
+[3/12] digit         client=414.7ms server=414.3ms llm=83.6 tts=363.9 correct=True [desc]
+[4/12] word          client=329.1ms server=328.6ms llm=78.6 tts=165.3 correct=True [desc]
+[5/12] count         client=280.4ms server=280.0ms llm=79.6 tts=148.6 correct=True [desc]
+[6/12] scene_change  client=1277.5ms server=1273.2ms llm=1013.9 tts=363.8 correct=True 
+[7/12] color         client=447.5ms server=447.0ms llm=81.1 tts=347.2 correct=True [desc]
+[8/12] shape         client=738.1ms server=737.8ms llm=609.6 tts=140.0 correct=True [desc]
+[9/12] digit         client=566.3ms server=565.9ms llm=232.8 tts=366.6 correct=True [desc]
+[10/12] word          client=400.6ms server=398.7ms llm=87.2 tts=350.1 correct=True [desc]
+[11/12] count         client=359.7ms server=359.7ms llm=222.7 tts=148.1 correct=True [desc]
+[12/12] scene_change  client=804.4ms server=804.6ms llm=742.4 tts=145.3 correct=True 
+
+# Latency benchmark (20261214-231946)
+
+Providers: `{"asr": "deepgram", "vlm": "gemini", "vlm_model": "gemini-3.5-flash-lite", "tts": "deepgram", "vad": "silero", "vision_mode": "describe", "answer": "groq:qwen/qwen3.8-27b"}`
+
+Runs: 12 (0 failed). Visual-verbal accuracy: **12/12**
+
+Answered from: description 10, images 2 (description = the describe-ahead text of the current view; images = the picture itself)
+
+| metric (ms) | n | mean | p50 | p90 | p95 | min | max |
+|---|---|---|---|---|---|---|---|
+| client_ttfab_ms | 12 | 562.0 | 461.6 | 797.8 | 1017.3 | 280.4 | 1277.5 |
+| client_first_sound_ms | 12 | 562.0 | 461.6 | 797.8 | 1017.3 | 280.4 | 1277.5 |
+| ttfab_server_ms | 12 | 561.2 | 461.3 | 797.9 | 1015.5 | 280.0 | 1273.2 |
+| first_sound_server_ms | 12 | 561.2 | 461.3 | 797.9 | 1015.5 | 280.0 | 1273.2 |
+| ttfab_after_endpoint_ms | 12 | 358.1 | 265.5 | 695.9 | 960.7 | 1.9 | 1249.8 |
+| vad_endpoint_ms | 12 | 203.1 | 123.8 | 480.0 | 564.0 | 23.4 | 647.1 |
+| speculative_head_start_ms | 12 | 223.6 | 170.8 | 503.8 | 555.7 | 50.6 | 599.5 |
+| vad_pause_ms | 12 | 132.3 | 112.2 | 314.4 | 331.0 | 14.9 | 335.7 |
+| asr_finalize_ms | 12 | 0.0 | 0.0 | 0.0 | 0.0 | 0.0 | 0.1 |
+| llm_ttft_ms | 12 | 288.7 | 123.8 | 729.1 | 864.6 | 72.4 | 1013.9 |
+| first_chunk_ms | 12 | 16.5 | 11.5 | 34.2 | 37.0 | 9.2 | 38.8 |
+| tts_ttfb_ms | 12 | 272.5 | 348.6 | 366.3 | 371.5 | 140.0 | 377.4 |
+
+Accuracy per case: color 2/2, shape 2/2, digit 2/2, word 2/2, count 2/2, scene_change 2/2
+
+
+saved /workspaces/multimodal-voice-agent/bench/results/latency_20261214-231946.{json,csv,md,png}

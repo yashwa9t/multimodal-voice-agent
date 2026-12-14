@@ -1,0 +1,13 @@
+asr_finalize_ms,bot_text,case,client_first_sound_ms,client_ttfab_ms,correct,first_chunk_ms,first_sound_server_ms,frames,frames_in_window,llm_ttft_ms,mode,real_speech,speculative,speculative_head_start_ms,ttfab_after_endpoint_ms,ttfab_server_ms,tts_ttfb_ms,turn_id,user_text,vad_endpoint_ms,vad_pause_ms,vision
+0.0,"The shapes are red, dark grey, and light grey.",color,475.7,475.7,True,9.2,475.6,1,14,72.4,audio,True,True,200.0,235.7,475.6,353.5,1,What color is the shake you can see?,239.9,199.6,description
+0.0,"The shapes are a blue square, a dark grey rectangle, and a light grey rectangle.",shape,650.5,650.5,True,22.0,649.0,1,22,160.5,audio,True,True,599.5,1.9,649.0,377.4,2,What shape is on the screen?,647.1,327.2,description
+0.0,The number is 7.,digit,414.7,414.7,True,14.0,414.3,1,21,83.6,audio,True,True,172.4,289.4,414.3,363.9,3,What number am I showing you?,124.9,112.9,description
+0.0,The word is HELLO.,word,329.1,329.1,True,11.3,328.6,1,20,78.6,audio,True,True,50.6,205.0,328.6,165.3,4,What word is written here?,123.6,112.6,description
+0.0,There are three circles.,count,280.4,280.4,True,11.3,280.0,1,23,79.6,audio,True,True,51.3,188.6,280.0,148.6,5,How many circles can you see?,91.4,79.1,description
+0.0,"I see a yellow star in the middle, a dark grey rectangle in the upper left, and a light grey rectangle in the lower right.",scene_change,1277.5,1277.5,True,38.8,1273.2,2,20,1013.9,audio,True,True,167.1,1249.8,1273.2,363.8,6,What do you see right now?,23.4,14.9,images
+0.1,The circle is red.,color,447.5,447.5,True,10.3,447.0,1,24,81.1,audio,True,True,52.6,386.4,447.0,347.2,7,What color is the shake you can see?,60.6,47.0,description
+0.0,"I see a dark grey rectangle, a bright blue square, and a light grey rectangle.",shape,738.1,738.1,True,11.7,737.8,1,22,609.6,audio,True,True,519.9,241.7,737.8,140.0,8,What shape is on the screen?,496.1,335.7,description
+0.0,The number is 7.,digit,566.3,566.3,True,11.3,565.9,1,21,232.8,audio,True,True,169.2,441.9,565.9,366.6,9,What number am I showing you?,123.9,111.8,description
+0.0,The word is HELLO.,word,400.6,400.6,True,10.7,398.7,1,21,87.2,audio,True,True,140.5,307.8,398.7,350.1,10,What word is written here?,90.9,71.1,description
+0.0,I see three orange circles.,count,359.7,359.7,True,11.9,359.7,1,22,222.7,audio,True,True,359.2,24.4,359.7,148.1,11,How many circles can you see?,335.3,137.1,description
+0.0,"I see a yellow star in the middle, with a dark grey rectangle in the upper left and a light grey rectangle in the lower right.",scene_change,804.4,804.4,True,35.6,804.6,2,21,742.4,audio,True,True,200.4,724.1,804.6,145.3,12,What do you see right now?,80.5,39.2,images

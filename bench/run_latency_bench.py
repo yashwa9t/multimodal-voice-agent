@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import collections
 import csv
 import json
 import statistics
@@ -89,7 +90,8 @@ async def run_turn(client: BenchClient, case: dict, text_mode: bool, timeout: fl
         return row
     _, ts = got
     tid = ts["turn_id"]
-    row.update(turn_id=tid, user_text=ts["user_text"], speculative=ts["speculative"], frames=ts["frames"])
+    row.update(turn_id=tid, user_text=ts["user_text"], speculative=ts["speculative"], frames=ts["frames"],
+               vision=ts.get("vision", "images"))  # "description" = answered from the describe-ahead text
     if not text_mode:
         t_ref = client.sent_audio.get(ts["speech_end_seq"])
     t_first = await client.wait_audio(tid, timeout)
@@ -187,6 +189,10 @@ def write_report(rows: list[dict], barge: list[dict], health: dict, tag: str, ca
 
     lines = [f"# Latency benchmark ({tag})", "", f"Providers: `{json.dumps(health.get('providers'))}`", ""]
     lines += [f"Runs: {len(rows)} ({len(rows) - len(ok)} failed). Visual-verbal accuracy: **{total_correct}/{len(ok)}**", ""]
+    paths = collections.Counter(r.get("vision", "images") for r in ok)
+    if paths.get("description"):
+        lines += [f"Answered from: {', '.join(f'{k} {v}' for k, v in paths.items())} "
+                  "(description = the describe-ahead text of the current view; images = the picture itself)", ""]
     lines += ["| metric (ms) | n | mean | p50 | p90 | p95 | min | max |", "|---|---|---|---|---|---|---|---|"]
     for k, st in summary.items():
         if st:
@@ -259,7 +265,7 @@ async def main() -> None:
                 await asyncio.sleep(args.gap)
             print(
                 f"[{i + 1}/{args.runs}] {case['id']:<13} client={row.get('client_ttfab_ms')}ms server={row.get('ttfab_server_ms')}ms "
-                f"llm={row.get('llm_ttft_ms')} tts={row.get('tts_ttfb_ms')} correct={row.get('correct')} {row.get('error', '')}"
+                f"llm={row.get('llm_ttft_ms')} tts={row.get('tts_ttfb_ms')} correct={row.get('correct')} {'[desc]' if row.get('vision') == 'description' else ''}{row.get('error', '')}"
             )
         if args.barge_in:
             ipcm, _ = load_audio("interrupt")

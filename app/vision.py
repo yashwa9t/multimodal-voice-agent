@@ -96,12 +96,28 @@ class Keyframe:
     height: int
     score: float
     reason: str
+    gain: float = 1.0  # auto-exposure gain applied before sending (1.0 = untouched)
+
+
+def auto_exposure_gain(img: Image.Image, dim_luma: float, target_luma: float, max_gain: float) -> float:
+    """Gain that lifts a too-dark frame to a normal brightness, or 1.0 if the frame is bright enough."""
+    luma = float(np.asarray(img.convert("L").resize((32, 24), Image.Resampling.BOX), dtype=np.float32).mean())
+    if luma >= dim_luma:
+        return 1.0
+    return max(1.0, min(max_gain, target_luma / max(luma, 1.0)))
+
+
+def apply_gain(img: Image.Image, gain: float) -> Image.Image:
+    """Multiply R, G and B by the same factor: brighter, same hue (until a channel saturates)."""
+    lut = [min(255, round(v * gain)) for v in range(256)]
+    return img.convert("RGB").point(lut * 3)
 
 
 @dataclass
 class SelectorStats:
     received: int = 0
     kept: int = 0
+    brightened: int = 0
     decode_ms_total: float = 0.0
     bytes_received: int = 0
     reasons: dict = field(default_factory=lambda: collections.Counter())
@@ -113,6 +129,7 @@ class SelectorStats:
             "reduction_pct": round(100.0 * (1 - self.kept / self.received), 1) if self.received else 0.0,
             "avg_feature_ms": round(self.decode_ms_total / self.received, 2) if self.received else 0.0,
             "kb_received": round(self.bytes_received / 1024, 1),
+            "keyframes_brightened": self.brightened,
             "reasons": dict(self.reasons),
         }
 
@@ -216,16 +233,26 @@ class VisualBuffer:
         img = Image.open(io.BytesIO(ev.jpeg))
         w, h = img.size
         jpeg = ev.jpeg
+        changed = False
         max_side = self.s.vision_send_max_side
         if max(w, h) > max_side:  # browser normally already sends <=512 px
             img = img.convert("RGB")
             img.thumbnail((max_side, max_side), Image.Resampling.LANCZOS)
+            changed = True
+        gain = 1.0
+        if self.s.vision_auto_exposure:
+            gain = auto_exposure_gain(img, self.s.vision_dim_luma, self.s.vision_target_luma, self.s.vision_max_gain)
+            if gain > 1.0:
+                img = apply_gain(img, gain)
+                changed = True
+                self.stats.brightened += 1
+        if changed:
             buf = io.BytesIO()
-            img.save(buf, "JPEG", quality=self.s.vision_jpeg_quality)
+            img.convert("RGB").save(buf, "JPEG", quality=self.s.vision_jpeg_quality)
             jpeg = buf.getvalue()
             w, h = img.size
         self.keyframes.append(
-            Keyframe(ev.seq, ev.t, jpeg, base64.b64encode(jpeg).decode("ascii"), w, h, round(score, 3), reason)
+            Keyframe(ev.seq, ev.t, jpeg, base64.b64encode(jpeg).decode("ascii"), w, h, round(score, 3), reason, round(gain, 2))
         )
         self.stats.kept += 1
         self.stats.reasons[reason] += 1
@@ -258,5 +285,6 @@ class VisualBuffer:
             "image_tokens_sent": len(frames) * per_img,
             "image_tokens_naive": in_window * per_img,
             "newest_frame_age_ms": round(now - frames[-1].t, 1),
+            "exposure_gain": max(kf.gain for kf in frames),
         }
         return frames, info

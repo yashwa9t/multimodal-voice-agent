@@ -106,4 +106,17 @@ def test_answer_model_settings():
 
     assert make_answer_llm(Settings(_env_file=None, vision_mode="images", answer_provider="groq")) is None
     llama = groq_settings(Settings(_env_file=None, vlm_model="llama-3.1-8b-instant", groq_api_key="gsk_x"))
-    assert llama.vlm_reasoning_effort == ""  # only Groq's Qwen models accept reasoning_effort
+    assert llama.vlm_reasoning_effort == ""  # non-reasoning models reject the field
+    oss = groq_settings(Settings(_env_file=None, vlm_model="openai/gpt-oss-20b", groq_api_key="gsk_x"))
+    assert oss.vlm_reasoning_effort == "low"  # GPT-OSS can't switch thinking off; "low" is its minimum
+    qwen = groq_settings(Settings(_env_file=None, vlm_model="qwen/qwen3.8-27b", groq_api_key="gsk_x"))
+    assert qwen.vlm_reasoning_effort == "none"
+    # default Groq answer model is a current one, not the retired llama-3.1-8b-instant
+    groq_ans = make_answer_llm(Settings(_env_file=None, vision_mode="describe", answer_provider="groq", groq_api_key="gsk_x"))
+    assert groq_ans.s.vlm_model == "openai/gpt-oss-20b" and groq_ans.s.vlm_base_url.startswith("https://api.groq.com")
+    # any OpenAI-compatible service (e.g. Claude) with its own URL and key; the VLM's thinking setting is not inherited
+    claude = make_answer_llm(Settings(_env_file=None, vision_mode="describe", answer_provider="openai", vlm_reasoning_effort="minimal",
+                                      answer_base_url="https://api.anthropic.com/v1/", answer_api_key="sk-ant-x",
+                                      answer_model="claude-haiku-5-5"))
+    assert claude.s.vlm_base_url == "https://api.anthropic.com/v1/" and claude.s.vlm_api_key == "sk-ant-x"
+    assert claude.s.vlm_model == "claude-haiku-5-5" and claude.s.vlm_reasoning_effort == ""

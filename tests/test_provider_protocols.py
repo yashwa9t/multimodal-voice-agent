@@ -76,6 +76,10 @@ def fake_http_app() -> FastAPI:
         seen["llm_body"] = body
         if body["model"] == "bad-model":
             return JSONResponse({"error": {"message": "model not found"}}, status_code=400)
+        if body["model"] == "no-temp-model":  # like Claude: refuses the temperature field
+            seen["no_temp_calls"] = seen.get("no_temp_calls", 0) + 1
+            if "temperature" in body:
+                return JSONResponse({"error": {"message": "`temperature` is deprecated for this model."}}, status_code=400)
         if body["model"] == "busy-model":  # rate-limited on the first call only
             seen["busy_calls"] = seen.get("busy_calls", 0) + 1
             if seen["busy_calls"] == 1:
@@ -256,6 +260,23 @@ def test_rate_limited_request_is_retried():
             assert "".join([t async for t in llm.stream(msgs)]) == "The shape is red."
             assert seen["busy_calls"] == 2  # 429 once, then success
             await llm.close()
+
+    asyncio.run(main())
+
+
+def test_refused_optional_field_is_dropped_and_remembered():
+    async def main():
+        async with fake_http() as base:
+            s = SETTINGS.model_copy(update={"vlm_base_url": f"{base}/v1/", "vlm_model": "no-temp-model"})
+            msgs = [{"role": "user", "content": "hi"}]
+            llm = OpenAICompatLLM(s)
+            assert "".join([t async for t in llm.stream(msgs)]) == "The shape is red."
+            assert seen["no_temp_calls"] == 2 and "temperature" not in seen["llm_body"]
+            await llm.close()
+            llm2 = OpenAICompatLLM(s)  # a new client for the same model doesn't pay the extra request again
+            assert "".join([t async for t in llm2.stream(msgs)]) == "The shape is red."
+            assert seen["no_temp_calls"] == 3
+            await llm2.close()
 
     asyncio.run(main())
 

@@ -41,7 +41,7 @@ webcam + mic ──WebSocket──► VAD ─► streaming ASR ─┐
 | Low-res images | `VLM_MEDIA_RESOLUTION=low`, `VISION_MAX_FRAMES_PER_TURN=2` | 280 instead of 1,120 tokens per picture on Gemini 3 → faster first token |
 | Smart turn detection | `TURN_DETECTOR=flux` | Deepgram Flux ends turns by understanding words, not just silence; local VAD keeps timing + instant barge-in |
 | Describe ahead | `VISION_MODE=describe` | each new keyframe is described in the background (~60 words); questions carry that text instead of pictures, so the image work happens before the user finishes talking. Falls back to images if the current view isn't described yet |
-| Fast answer model | `ANSWER_PROVIDER=groq`, `ANSWER_MODEL=llama-3.1-8b-instant` | with describe ahead, a fast *text* model answers from the description |
+| Fast answer model | `ANSWER_PROVIDER=groq`, `ANSWER_MODEL=openai/gpt-oss-20b` | with describe ahead, a fast *text* model answers from the description |
 | Faster vision model | `VLM_PROVIDER=groq` + `GROQ_API_KEY` | Groq-hosted vision model with reasoning off; compare with `python -m scripts.check_providers --groq` |
 | Think while listening | `SPECULATE_ON_INTERIM=true` | starts the reply from the *live* transcript as soon as it reads like a finished sentence; spoken only if the final transcript matches |
 | Speak at early end-of-turn | `FLUX_COMMIT_ON_EAGER=true` | with Flux, starts speaking at EagerEndOfTurn (~0.25 s earlier); if you keep talking, the reply is interrupted like a barge-in |

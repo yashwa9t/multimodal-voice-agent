@@ -1,0 +1,17 @@
+asr_finalize_ms,bot_text,case,client_first_sound_ms,client_ttfab_ms,correct,first_chunk_ms,first_sound_server_ms,frames,frames_in_window,llm_ttft_ms,mode,real_speech,speculative,speculative_head_start_ms,ttfab_after_endpoint_ms,ttfab_server_ms,tts_ttfb_ms,turn_id,user_text,vad_endpoint_ms,vad_pause_ms,vision
+0.0,"There are two shapes on the left. The dark grey rectangle is at the top left, and the red circle is below it.",left_right,486.5,486.5,True,14.9,486.3,1,13,71.4,audio,True,True,157.1,292.1,486.3,361.6,2,What color is the shape on the left?,194.2,74.1,description
+0.0,The number on the small sign is 24.,small_text,459.1,459.1,True,20.2,456.6,1,22,79.6,audio,True,True,181.7,272.2,456.6,353.9,3,What number is on the small sign?,184.3,161.4,description
+0.0,There are six purple circles visible in the center of the frame.,count_six,558.7,558.7,True,19.3,557.9,1,21,74.5,audio,True,True,52.6,405.8,557.9,364.1,4,How many circles are there?,152.1,139.1,description
+0.0,The yellow five-pointed star is partly hidden behind the gray box.,partly_hidden,145.5,145.5,True,25.8,145.2,1,25,82.4,audio,True,True,140.6,121.3,145.2,153.5,5,What shape is partly hidden behind the gray box?,23.9,2.3,description
+0.0,The big shape in the middle is a green triangle.,cluttered,478.1,478.1,True,25.5,477.7,1,21,83.4,audio,True,True,161.9,325.5,477.7,378.1,6,What is the big shape in the middle?,152.2,149.8,description
+0.0,The circle is orange.,dim_light,432.3,432.3,True,10.5,430.2,1,21,81.2,audio,True,True,100.9,371.4,430.2,378.4,7,What color is the circle?,58.8,37.1,description
+0.0,The square in the center is purple.,memory_show,280.9,280.9,True,17.6,280.0,1,21,143.4,audio,True,True,95.7,224.1,280.0,158.4,8,What color is this square?,55.9,39.5,description
+0.0,The square I just mentioned was purple.,memory_ask,599.0,599.0,True,8.0,598.6,1,26,233.3,audio,True,True,176.2,414.4,598.6,348.8,9,What color was the square you just told me about?,184.2,167.6,description
+0.0,"I'm sorry, I can't identify a shape on wax in the current view.",left_right,412.9,412.9,False,23.1,412.4,1,23,233.5,audio,True,True,80.6,388.5,412.4,212.2,11,What color is the shape on the wax?,23.8,22.2,description
+0.1,The number on the small sign is 24.,small_text,546.8,546.8,True,20.2,546.4,1,22,88.4,audio,True,True,175.1,298.8,546.4,365.0,12,What number is on the small sign?,247.6,232.0,description
+0.0,There are six purple circles.,count_six,554.6,554.6,True,12.2,552.6,1,21,82.4,audio,True,True,79.8,400.0,552.6,383.5,13,How many circles are there?,152.6,152.0,description
+0.0,The yellow star is partly hidden behind the gray box.,partly_hidden,496.8,496.8,True,69.1,496.4,1,25,299.2,audio,True,True,79.6,439.7,496.4,150.8,15,What shape is partly hidden behind the gray box?,56.7,55.9,description
+0.0,The big shape in the middle is a green triangle.,cluttered,200.6,200.6,True,24.5,200.2,1,22,86.5,audio,True,True,80.3,176.0,200.2,145.0,16,What is the big shape in the middle?,24.2,23.7,description
+0.0,The circle is orange.,dim_light,515.5,515.5,True,23.5,514.5,1,22,142.7,audio,True,True,94.5,428.0,514.5,354.9,17,What color is the circle?,86.5,70.9,description
+0.0,The square is purple.,memory_show,401.8,401.8,True,7.2,401.4,1,21,85.8,audio,True,True,97.7,343.1,401.4,347.2,18,What color is this square?,58.3,40.2,description
+0.0,The square was purple.,memory_ask,521.7,521.7,True,7.8,521.3,1,26,124.0,audio,True,True,160.5,319.9,521.3,348.2,20,What color was the square you just told me about?,201.4,120.1,description

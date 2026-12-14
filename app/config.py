@@ -115,12 +115,23 @@ class Settings(BaseSettings):
     vision_send_max_side: int = 512  # longest side of images sent to the model
     vision_jpeg_quality: int = 75
     vision_tokens_per_image: int = 280  # token accounting: Gemini 3 = 280 at low media resolution, 1,120 default
+    # Auto-exposure: a keyframe whose average brightness is below vision_dim_luma (0-255) is brightened
+    # with one gain for all colour channels (keeps the hue) before any model sees it. In a dark room the
+    # camera makes an orange object look brown; the gain gives the model back its real colour.
+    vision_auto_exposure: bool = True
+    vision_dim_luma: float = 60.0
+    vision_target_luma: float = 110.0
+    vision_max_gain: float = 4.0
     # images:   attach the keyframes to every question (default)
     # describe: describe each keyframe in the background as soon as it is captured (app/describer.py);
     #           questions then carry ~60 words of text instead of pictures, and can go to a fast text model
     vision_mode: str = "images"
     answer_provider: str = ""  # describe mode: "" = the VLM itself, or groq / gemini / openai for a faster text model
-    answer_model: str = ""  # e.g. llama-3.1-8b-instant on Groq
+    answer_model: str = ""  # e.g. openai/gpt-oss-20b or qwen/qwen3.8-27b on Groq
+    # ANSWER_PROVIDER=openai: any OpenAI-compatible service (Claude, Together, a local server...)
+    answer_base_url: str = ""  # e.g. https://api.anthropic.com/v1/
+    answer_api_key: str = ""
+    answer_reasoning_effort: str = ""  # "" = don't send the field
 
     # ------------------------------------------- instant acknowledgment (perceived latency)
     ack_enabled: bool = False  # play a short "Hmm." if the answer isn't ready right after your turn ends

@@ -67,6 +67,11 @@ async def strip_think(chunks: AsyncIterator[str]) -> AsyncIterator[str]:
 RETRY_STATUS = {429, 503}  # rate limit (free tiers!) / overloaded
 RETRIES = 2
 RETRY_BACKOFF_S = 0.4
+# Optional fields some models refuse (e.g. Claude: "`temperature` is deprecated for this model").
+# If a 400 error names one of them, it is dropped and the request is sent again; the refusal is
+# remembered per (service, model), so only the very first request pays for it.
+OPTIONAL_FIELDS = ("temperature", "reasoning_effort")
+_REFUSED: dict[tuple[str, str], set[str]] = {}
 
 
 class OpenAICompatLLM(LLMClient):
@@ -106,8 +111,21 @@ class OpenAICompatLLM(LLMClient):
         }
         if self.s.vlm_reasoning_effort:
             body["reasoning_effort"] = self.s.vlm_reasoning_effort
+        refused = _REFUSED.setdefault((self.base, self.s.vlm_model), set())
+        for f in refused:
+            body.pop(f, None)
         for attempt in range(RETRIES + 1):
             async with self.client.stream("POST", f"{self.base}/chat/completions", json=body) as r:
+                if r.status_code == 400 and attempt < RETRIES:
+                    detail = (await r.aread()).decode("utf-8", "replace")
+                    bad = [f for f in OPTIONAL_FIELDS if f in body and f in detail]
+                    if not bad:
+                        raise LLMError(f"VLM request failed (400): {detail[:600]}")
+                    log.warning("model %s refuses %s: sending again without it", self.s.vlm_model, ", ".join(bad))
+                    for f in bad:
+                        body.pop(f)
+                        refused.add(f)
+                    continue
                 if r.status_code in RETRY_STATUS and attempt < RETRIES:
                     await r.aread()  # rate-limited / overloaded: short back-off, then one more try
                     log.warning("VLM returned %s, retrying", r.status_code)
