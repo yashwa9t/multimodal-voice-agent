@@ -1,0 +1,13 @@
+asr_finalize_ms,bot_text,case,client_first_sound_ms,client_ttfab_ms,correct,first_chunk_ms,first_sound_server_ms,frames,frames_in_window,llm_ttft_ms,mode,real_speech,speculative,speculative_head_start_ms,ttfab_after_endpoint_ms,ttfab_server_ms,tts_ttfb_ms,turn_id,user_text,vad_endpoint_ms,vad_pause_ms
+0.0,That shape is red.,color,1208.1,1208.1,True,52.9,1207.9,1,13,1085.7,audio,True,True,185.1,1089.9,1207.9,136.1,1,What color is the shake you can see?,118.0,92.8
+0.0,There are three shapes.,shape,1191.0,1191.0,False,74.5,1190.8,1,22,885.8,audio,True,True,359.5,738.1,1190.8,137.0,2,Much shape is on the screen?,452.7,412.6
+0.0,You are showing the number seven.,digit,763.9,763.9,True,50.3,763.6,1,20,671.1,audio,True,True,177.4,676.2,763.6,131.8,3,What number am I showing you?,87.4,69.4
+0.0,The word hello is written there.,word,1283.1,1283.1,True,64.4,1282.9,1,21,1097.5,audio,True,True,58.5,1226.6,1282.9,123.0,4,What word is written here?,56.3,37.3
+0.0,I see three orange circles in the middle.,count,948.1,948.1,True,38.6,947.8,1,22,670.1,audio,True,True,159.8,686.7,947.8,137.4,6,How many circles can you see?,261.1,100.8
+0.0,I see a yellow star in the middle.,scene_change,933.2,933.2,True,54.3,933.0,2,20,881.0,audio,True,True,199.5,863.8,933.0,127.7,7,What do you see right now?,69.2,29.0
+0.0,That shape is red.,color,770.7,770.7,True,58.9,770.5,1,23,672.3,audio,True,True,177.7,683.2,770.5,129.4,8,What color is the shake you can see?,87.3,69.4
+0.0,"There is a blue square in the center, a dark grey rectangle in the upper left, and a light grey rectangle in the lower right.",shape,1065.3,1065.3,True,45.8,1065.1,1,23,602.8,audio,True,True,319.6,458.1,1065.1,128.8,10,What shape is on the screen?,606.9,286.5
+0.0,That is the number seven again.,digit,890.4,890.4,True,55.4,890.2,1,20,765.0,audio,True,True,183.7,771.9,890.2,134.7,11,What number am I showing you?,118.3,94.2
+0.0,The word hello is written there.,word,689.3,689.3,True,4.4,689.0,1,21,609.4,audio,True,True,103.9,634.7,689.0,124.4,12,What word is written here?,54.3,30.3
+0.0,I see three orange circles in the middle.,count,965.9,965.9,True,47.4,964.9,1,22,837.0,audio,True,True,319.4,694.1,964.9,128.8,13,How many circles can you see?,270.8,30.9
+0.0,I see a yellow star in the middle now.,scene_change,719.6,719.6,True,61.3,719.4,2,20,657.4,audio,True,True,184.0,665.1,719.4,130.2,14,What do you see right now?,54.3,30.6

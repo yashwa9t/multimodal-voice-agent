@@ -86,5 +86,116 @@
       ]
     }
   ],
+  "hard_cases": [
+    {
+      "id": "left_right",
+      "images": [
+        [
+          "left_red_right_blue.jpg",
+          0
+        ]
+      ],
+      "question": "What colour is the shape on the left?",
+      "expect": [
+        "red"
+      ]
+    },
+    {
+      "id": "small_text",
+      "images": [
+        [
+          "small_sign.jpg",
+          0
+        ]
+      ],
+      "question": "What number is on the small sign?",
+      "expect": [
+        "24",
+        "twenty-four",
+        "twenty four"
+      ]
+    },
+    {
+      "id": "count_six",
+      "images": [
+        [
+          "six_circles.jpg",
+          0
+        ]
+      ],
+      "question": "How many circles are there?",
+      "expect": [
+        "6",
+        "six"
+      ]
+    },
+    {
+      "id": "partly_hidden",
+      "images": [
+        [
+          "hidden_star.jpg",
+          0
+        ]
+      ],
+      "question": "What shape is partly hidden behind the grey box?",
+      "expect": [
+        "star"
+      ]
+    },
+    {
+      "id": "cluttered",
+      "images": [
+        [
+          "cluttered_triangle.jpg",
+          0
+        ]
+      ],
+      "question": "What is the big shape in the middle?",
+      "expect": [
+        "triangle"
+      ]
+    },
+    {
+      "id": "dim_light",
+      "images": [
+        [
+          "dim_orange.jpg",
+          0
+        ]
+      ],
+      "question": "What colour is the circle?",
+      "expect": [
+        "orange"
+      ]
+    },
+    {
+      "id": "memory_show",
+      "images": [
+        [
+          "purple_square.jpg",
+          0
+        ]
+      ],
+      "question": "What colour is this square?",
+      "expect": [
+        "purple",
+        "violet"
+      ]
+    },
+    {
+      "id": "memory_ask",
+      "images": [
+        [
+          "green_triangle.jpg",
+          0
+        ]
+      ],
+      "question": "What colour was the square you just told me about?",
+      "expect": [
+        "purple",
+        "violet"
+      ]
+    }
+  ],
   "interrupt_text": "Wait, stop. Actually, tell me something else."
 }
