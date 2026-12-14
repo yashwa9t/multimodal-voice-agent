@@ -12,7 +12,7 @@ from fastapi.staticfiles import StaticFiles
 
 from .ack import AckLibrary
 from .config import Settings, config_warnings, get_settings
-from .llm import make_llm
+from .llm import make_answer_llm, make_llm
 from .metrics import REGISTRY
 from .session import Session
 from .tts import make_tts
@@ -34,7 +34,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # LLM and TTS clients are shared by all sessions so their connections stay warm.
         app.state.llm = make_llm(s)
         app.state.tts = make_tts(s)
-        await asyncio.gather(app.state.llm.warmup(), app.state.tts.warmup())
+        app.state.answer_llm = make_answer_llm(s)  # describe mode: optional fast text model
+        await asyncio.gather(app.state.llm.warmup(), app.state.tts.warmup(),
+                             *([app.state.answer_llm.warmup()] if app.state.answer_llm else []))
         app.state.ack = None
         if s.ack_enabled:  # optional instant acknowledgment clips, synthesized once (app/ack.py)
             app.state.ack = AckLibrary(s, app.state.tts)
@@ -50,6 +52,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             warm.cancel()
             await app.state.llm.close()
             await app.state.tts.close()
+            if app.state.answer_llm is not None:
+                await app.state.answer_llm.close()
 
     app = FastAPI(title="Real-time multimodal voice agent", lifespan=lifespan)
     app.mount("/static", StaticFiles(directory=WEB_DIR), name="static")
@@ -62,7 +66,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def health():
         return {
             "status": "ok",
-            "providers": {"asr": s.asr_provider, "vlm": s.vlm_provider, "vlm_model": s.vlm_model, "tts": s.tts_provider, "vad": s.vad_provider},
+            "providers": {"asr": s.asr_provider, "vlm": s.vlm_provider, "vlm_model": s.vlm_model, "tts": s.tts_provider,
+                          "vad": s.vad_provider, "vision_mode": s.vision_mode, "answer": f"{s.answer_provider}:{s.answer_model}"},
         }
 
     @app.get("/api/metrics")
@@ -77,7 +82,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.websocket("/ws")
     async def ws_endpoint(ws: WebSocket):
         await ws.accept()
-        await Session(ws, s, ws.app.state.llm, ws.app.state.tts, getattr(ws.app.state, "ack", None)).run()
+        st = ws.app.state
+        await Session(ws, s, st.llm, st.tts, getattr(st, "ack", None), getattr(st, "answer_llm", None)).run()
 
     return app
 
@@ -85,7 +91,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 async def _keep_warm(app: FastAPI) -> None:
     while True:
         await asyncio.sleep(KEEP_WARM_S)
-        await asyncio.gather(app.state.llm.warmup(), app.state.tts.warmup(), return_exceptions=True)
+        clients = [app.state.llm, app.state.tts] + ([app.state.answer_llm] if app.state.answer_llm else [])
+        await asyncio.gather(*(c.warmup() for c in clients), return_exceptions=True)
 
 
 app = create_app()

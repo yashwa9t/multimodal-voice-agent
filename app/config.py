@@ -110,6 +110,12 @@ class Settings(BaseSettings):
     vision_send_max_side: int = 512  # longest side of images sent to the model
     vision_jpeg_quality: int = 75
     vision_tokens_per_image: int = 280  # token accounting: Gemini 3 = 280 at low media resolution, 1,120 default
+    # images:   attach the keyframes to every question (default)
+    # describe: describe each keyframe in the background as soon as it is captured (app/describer.py);
+    #           questions then carry ~60 words of text instead of pictures, and can go to a fast text model
+    vision_mode: str = "images"
+    answer_provider: str = ""  # describe mode: "" = the VLM itself, or groq / gemini / openai for a faster text model
+    answer_model: str = ""  # e.g. llama-3.1-8b-instant on Groq
 
     # ------------------------------------------- instant acknowledgment (perceived latency)
     ack_enabled: bool = False  # play a short "Hmm." if the answer isn't ready right after your turn ends
@@ -140,6 +146,10 @@ def config_warnings(s: Settings) -> list[str]:
     w = []
     if s.vlm_provider == "groq" and not (s.groq_api_key or s.vlm_api_key.startswith("gsk_")):
         w.append("VLM_PROVIDER=groq needs GROQ_API_KEY (from console.groq.com, starts with gsk_).")
+    if s.vision_mode not in ("images", "describe"):
+        w.append(f"VISION_MODE={s.vision_mode!r} is not 'images' or 'describe'; using images.")
+    if s.answer_provider and s.vision_mode != "describe":
+        w.append("ANSWER_PROVIDER only applies with VISION_MODE=describe.")
     if s.flux_commit_on_eager and s.turn_detector != "flux":
         w.append("FLUX_COMMIT_ON_EAGER only applies with TURN_DETECTOR=flux.")
     if s.turn_detector == "flux" and not s.deepgram_api_key:

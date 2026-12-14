@@ -35,6 +35,10 @@ ROUTES = [
     ("OpenAI-compatible endpoint + Bearer header", {"vlm_provider": "openai", "vlm_base_url": GOOGLE_OPENAI, "vlm_auth_header": "bearer"}),
     ("OpenAI-compatible endpoint + x-goog-api-key", {"vlm_provider": "openai", "vlm_base_url": GOOGLE_OPENAI, "vlm_auth_header": "x-goog-api-key"}),
 ]
+# Claude API keys start with "sk-ant-"; Anthropic offers an OpenAI-compatible endpoint (fine for testing)
+ANTHROPIC_ROUTE = ("Claude API (OpenAI-compatible)", {"vlm_provider": "openai", "vlm_base_url": "https://api.anthropic.com/v1/",
+                                                      "vlm_auth_header": "bearer", "vlm_reasoning_effort": "", "vlm_media_resolution": ""})
+ANTHROPIC_DEFAULT_MODEL = "claude-haiku-5-5"
 OPENAI_ROUTE = ("OpenAI", {"vlm_provider": "openai", "vlm_base_url": "https://api.openai.com/v1/", "vlm_auth_header": "bearer", "vlm_reasoning_effort": ""})
 # Groq keys start with "gsk_" (free at console.groq.com). Very fast inference; vision via Qwen.
 GROQ_ROUTE = ("Groq (OpenAI-compatible)", {"vlm_provider": "openai", "vlm_base_url": "https://api.groq.com/openai/v1/",
@@ -70,6 +74,17 @@ def image_messages() -> list[dict]:
     ]
 
 
+def text_messages() -> list[dict]:
+    """The same question as image_messages(), but with the picture already put into words
+    (what VISION_MODE=describe sends at question time)."""
+    return [
+        {"role": "system", "content": "Answer in one short sentence."},
+        {"role": "user", "content": "[Live camera, described 1.2s ago (current view): a large red circle in the centre "
+                                    "of a brown background; a dark gray rectangle at the top left; a light gray rectangle "
+                                    "at the bottom right.]\nWhat color is the shape?"},
+    ]
+
+
 async def try_llm(s: Settings, messages: list[dict], llm=None) -> tuple[bool, float | None, str]:
     """One streamed request through the app's own client. Returns (ok, ttft_ms, answer or error).
     Pass `llm` to reuse a warm connection (as the server does); otherwise a fresh client is made."""
@@ -82,6 +97,8 @@ async def try_llm(s: Settings, messages: list[dict], llm=None) -> tuple[bool, fl
             if first is None:
                 first = ms(t0)
             text += delta
+        if first is None:
+            return False, None, "the model returned no text (it may have spent its whole token budget thinking)"
         return True, first, text.strip()
     except Exception as e:
         return False, None, " ".join(str(e).split())[:160]
@@ -163,6 +180,10 @@ async def detect_route(s: Settings) -> Settings | None:
         routes, kind = [GROQ_ROUTE], "Groq"
         if s.vlm_model.startswith("gemini"):
             s = s.model_copy(update={"vlm_model": GROQ_DEFAULT_MODEL})
+    elif key.startswith("sk-ant"):
+        routes, kind = [ANTHROPIC_ROUTE], "Anthropic (Claude)"
+        if s.vlm_model.startswith("gemini"):
+            s = s.model_copy(update={"vlm_model": ANTHROPIC_DEFAULT_MODEL})
     elif key.startswith("sk-"):
         routes, kind = [OPENAI_ROUTE], "OpenAI"
     else:
@@ -216,9 +237,10 @@ async def list_gemini_models(s: Settings) -> None:
         print("  ", n)
 
 
-async def time_models(s: Settings, models: list[str]) -> dict[str, float]:
+async def time_models(s: Settings, models: list[str], text_only: bool = False) -> dict[str, float]:
     best: dict[str, float] = {}
-    msgs = image_messages()
+    msgs = text_messages() if text_only else image_messages()
+    print("\n(text-only question: the picture is already described, as in VISION_MODE=describe)" if text_only else "")
     print(f"\n{'model':36s} {'TTFT p50':>9s} {'TTFT min':>9s}  answer")
     for model in models:
         st = s.model_copy(update={"vlm_model": model})
@@ -279,6 +301,8 @@ async def main() -> None:
     ap.add_argument("--models", default="", help="comma-separated model ids to time (default: VLM_MODEL)")
     ap.add_argument("--groq", action="store_true", help="time Groq (GROQ_API_KEY) instead of the VLM in .env")
     ap.add_argument("--list-models", action="store_true", help="list the Gemini models your Google key can use")
+    ap.add_argument("--text-only", action="store_true",
+                    help="time a question whose picture is already described (VISION_MODE=describe) instead of an image question")
     args = ap.parse_args()
     if args.list_models:
         await list_gemini_models(s)
@@ -293,7 +317,7 @@ async def main() -> None:
         g = s.model_copy(update={"vlm_provider": "groq"})
         print(f"\nGroq, model(s): {args.models or groq_settings(g).vlm_model}")
         models = [m.strip() for m in args.models.split(",") if m.strip()] or [groq_settings(g).vlm_model]
-        ttfts = await time_models(g, models)
+        ttfts = await time_models(g, models, args.text_only)
         latency_doctor(g, dg or {}, ttfts or {})
         if ttfts:
             print("\nTo use it: VLM_PROVIDER=groq in .env (keep GROQ_API_KEY), and GROQ_MODEL=<fastest model above>")
@@ -311,7 +335,7 @@ async def main() -> None:
     if base is None:
         return
     models = [m.strip() for m in args.models.split(",") if m.strip()] or [base.vlm_model]
-    ttfts = await time_models(base, models)
+    ttfts = await time_models(base, models, args.text_only)
     latency_doctor(base, dg or {}, ttfts or {})
 
 

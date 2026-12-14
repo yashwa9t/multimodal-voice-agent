@@ -99,6 +99,7 @@ class TurnCommitted(Event):
     user_text: str
     speculative: bool
     n_frames: int
+    vision: str = "images"  # images | description (VISION_MODE=describe)
 
 
 @dataclass(kw_only=True, slots=True)

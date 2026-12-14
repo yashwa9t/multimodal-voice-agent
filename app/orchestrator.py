@@ -86,6 +86,7 @@ class Turn:
     speculative: bool
     frames: list[Keyframe] = field(default_factory=list)
     messages: list[dict] = field(default_factory=list)
+    llm: LLMClient | None = None  # which model answers this turn (None = the vision model)
     committed: bool = False
     task: asyncio.Task | None = None
     full_text: str = ""
@@ -114,10 +115,14 @@ class Orchestrator:
         s: Settings,
         cancelled_turns: set[int],
         ack=None,
+        describer=None,
+        answer_llm: LLMClient | None = None,
     ):
         self.bus = bus
         self.llm = llm
         self.tts = tts
+        self.describer = describer  # VISION_MODE=describe: background keyframe descriptions
+        self.answer_llm = answer_llm  # optional fast text model for answers from descriptions
         self._last_warm = 0.0
         self.vision = vision
         self.s = s
@@ -206,9 +211,26 @@ class Orchestrator:
 
         elif isinstance(ev, ClientMessage):
             d = ev.data
+            if d.get("type") == "restore_history":
+                self._restore_history(d.get("turns"))
+                return
             if d.get("type") == "playback_ended" and self.active is not None and d.get("turn_id") == self.active.id:
                 if self.active.task is not None and self.active.task.done():
                     self.speaking_until = 0.0
+
+    def _restore_history(self, turns) -> None:
+        """After a reconnect the browser sends back the conversation so far, so the assistant
+        keeps its context. Only accepted for a fresh session, and strictly validated."""
+        if self.history or not isinstance(turns, list):
+            return
+        clean = []
+        for t in turns[-2 * self.s.history_turns :]:
+            if isinstance(t, dict) and t.get("role") in ("user", "assistant") and isinstance(t.get("text"), str):
+                text = t["text"].strip()[:1000]
+                if text:
+                    clean.append({"role": t["role"], "content": text})
+        self.history = clean
+        log.info("restored %d history messages after reconnect", len(clean))
 
     # ===================================================== think while listening
     def _on_interim(self, ev: TranscriptInterim) -> None:
@@ -264,7 +286,18 @@ class Orchestrator:
         onset = self.utt_onsets.get(p.utt_id) if p else None
         frames, frame_info = self.vision.select_for_turn(onset)
         turn.frames = frames
-        turn.messages = self._build_messages(text, frames)  # built now, before _commit() touches history
+        captions = self.describer.captions_for(frames) if self.describer is not None else None
+        if captions:
+            # describe-ahead: the current view was already put into words; answer from text
+            turn.messages = self._build_messages(text, [], captions)  # built now, before _commit()
+            turn.llm = self.answer_llm or self.llm
+            frame_info = {**frame_info, "vision_path": "description", "image_tokens_sent": 0,
+                          "description_age_ms": round(now_ms() - captions[-1].t_ready, 1),
+                          "description_ms": round(captions[-1].describe_ms, 1)}
+        else:
+            turn.messages = self._build_messages(text, frames)  # built now, before _commit() touches history
+            if self.describer is not None:
+                frame_info = {**frame_info, "vision_path": "images (description not ready)"}
         turn.trace.update(
             turn_id=turn.id,
             user_text=text,
@@ -297,6 +330,7 @@ class Orchestrator:
                 user_text=turn.user_text,
                 speculative=turn.speculative,
                 n_frames=len(turn.frames),
+                vision="description" if turn.trace.get("vision_path") == "description" else "images",
             )
         )
         for txt in turn.pending_text:
@@ -320,7 +354,7 @@ class Orchestrator:
             chunker = SpeechChunker()
             try:
                 tr["t_llm_request"] = now_ms()
-                async for delta in self.llm.stream(messages):
+                async for delta in (turn.llm or self.llm).stream(messages):
                     if "t_llm_first_token" not in tr:
                         tr["t_llm_first_token"] = now_ms()
                     turn.full_text += delta
@@ -435,6 +469,8 @@ class Orchestrator:
         self._last_warm = t
         asyncio.create_task(self.tts.warmup())
         asyncio.create_task(self.llm.warmup())
+        if self.answer_llm is not None:
+            asyncio.create_task(self.answer_llm.warmup())
 
     async def _after_cancel(self, turn: Turn, running: bool) -> None:
         if running and turn.task is not None:
@@ -523,9 +559,15 @@ class Orchestrator:
         self.bus.publish(TurnTraceUpdate(turn_id=turn.id, data=dict(turn.trace)))
 
     # =============================================================== prompting
-    def _build_messages(self, user_text: str, frames: list[Keyframe]) -> list[dict]:
+    def _build_messages(self, user_text: str, frames: list[Keyframe], captions=None) -> list[dict]:
         msgs: list[dict] = [{"role": "system", "content": self.s.system_prompt}]
         msgs += self.history[-2 * self.s.history_turns :]
+        if captions:
+            now = now_ms()
+            lines = [f"[Live camera, described {(now - c.kf_t) / 1000:.1f}s ago{' (current view)' if i == len(captions) - 1 else ''}: {c.text}]"
+                     for i, c in enumerate(captions)]
+            msgs.append({"role": "user", "content": "\n".join(lines) + "\n" + user_text})
+            return msgs
         content: list[dict] = []
         if frames:
             now = now_ms()

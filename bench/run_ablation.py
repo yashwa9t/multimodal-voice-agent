@@ -34,16 +34,20 @@ from bench.run_latency_bench import RESULTS, run_turn, stats
 # (an earlier version left the image resolution to .env, which made rows 1-2 low-res too).
 _OFF = {
     "TURN_DETECTOR": "vad", "VAD_EAGER_PAUSE_MS": "0", "VLM_MEDIA_RESOLUTION": "high", "VISION_MAX_FRAMES_PER_TURN": "3",
-    "SPECULATE_ON_INTERIM": "false", "FLUX_COMMIT_ON_EAGER": "false", "ACK_ENABLED": "false",
+    "SPECULATE_ON_INTERIM": "false", "VISION_MODE": "images", "ANSWER_PROVIDER": "", "ANSWER_MODEL": "",
+    "FLUX_COMMIT_ON_EAGER": "false", "ACK_ENABLED": "false",
 }
-_STEPS: list[tuple[str, dict[str, str]]] = [
-    ("baseline (wait for the full pause)", {}),
-    ("+ speculative start at the pause", {"VAD_EAGER_PAUSE_MS": "160"}),
-    ("+ low-res images (2 x 280 tokens)", {"VLM_MEDIA_RESOLUTION": "low", "VISION_MAX_FRAMES_PER_TURN": "2"}),
-    ("+ Flux turn detection", {"TURN_DETECTOR": "flux"}),
-    ("+ think while listening (live transcript)", {"SPECULATE_ON_INTERIM": "true"}),
-    ("+ speak at Flux early end-of-turn", {"FLUX_COMMIT_ON_EAGER": "true"}),
-    ("+ instant acknowledgment (first sound only)", {"ACK_ENABLED": "true"}),
+# (name, change, carry) - carry=False rows are variants of the row above that later rows don't inherit
+_STEPS: list[tuple[str, dict[str, str], bool]] = [
+    ("baseline (wait for the full pause)", {}, True),
+    ("+ speculative start at the pause", {"VAD_EAGER_PAUSE_MS": "160"}, True),
+    ("+ low-res images (2 x 280 tokens)", {"VLM_MEDIA_RESOLUTION": "low", "VISION_MAX_FRAMES_PER_TURN": "2"}, True),
+    ("+ Flux turn detection", {"TURN_DETECTOR": "flux"}, True),
+    ("+ think while listening (live transcript)", {"SPECULATE_ON_INTERIM": "true"}, True),
+    ("+ describe ahead (text-only question)", {"VISION_MODE": "describe"}, True),
+    ("+ fast text model answers (Groq)", {"ANSWER_PROVIDER": "groq", "ANSWER_MODEL": "llama-3.1-8b-instant"}, True),
+    ("variant: speak at Flux early end-of-turn", {"FLUX_COMMIT_ON_EAGER": "true"}, False),
+    ("variant: instant acknowledgment (first sound only)", {"ACK_ENABLED": "true"}, False),
 ]
 
 
@@ -61,9 +65,11 @@ def _vlm_label(args) -> str:
 
 def _cumulative(steps):
     out, cur = [], dict(_OFF)
-    for name, change in steps:
-        cur = {**cur, **change}
-        out.append((name, dict(cur)))
+    for name, change, carry in steps:
+        row = {**cur, **change}
+        out.append((name, dict(row)))
+        if carry:
+            cur = row
     return out
 
 
@@ -121,8 +127,18 @@ def main() -> None:
         write_images()
     chosen = [c for i, c in enumerate(CONFIGS) if not args.only or str(i) in args.only.split(",")]
     results = []
+    from app.config import get_settings
+
+    cfg = get_settings()
+    has_groq = bool(cfg.groq_api_key) or cfg.vlm_api_key.startswith("gsk_")
     for name, overrides in chosen:
         env = {**overrides, **(MOCK if args.mock else {}), **({"VLM_PROVIDER": "groq"} if args.groq else {})}
+        if env.get("ANSWER_PROVIDER") == "groq" and not has_groq:
+            if "Groq" in name:
+                print(f"skip {name!r}: needs GROQ_API_KEY in .env")
+                continue
+            env.update(ANSWER_PROVIDER="", ANSWER_MODEL="")  # variants then build on the Gemini-only row
+            overrides = {**overrides, "ANSWER_PROVIDER": "", "ANSWER_MODEL": ""}
         if args.mock and env.get("TURN_DETECTOR") == "flux":
             print(f"skip {name!r}: Flux needs a real Deepgram key")
             continue

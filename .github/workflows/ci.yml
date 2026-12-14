@@ -1,0 +1,57 @@
+# Runs on every push: proves the project installs, passes its tests, and that the Docker
+# image builds, starts and answers end to end (offline mock providers, no API keys needed).
+name: ci
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Unit + pipeline tests
+        run: python -m pytest -q
+      - name: Phase 1 evaluation (voice activity detection)
+        run: python -m bench.eval_vad
+      - name: Phase 2 evaluation (frame filter)
+        run: python -m bench.eval_frame_filter
+      - uses: actions/upload-artifact@v4
+        with:
+          name: evaluations
+          path: bench/results/
+
+  docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the image
+        run: docker build -t voice-agent .
+      - name: Start it offline (mock AI providers, energy VAD for the synthetic test voice)
+        run: |
+          docker run -d --name agent -p 8000:8000 \
+            -e ASR_PROVIDER=mock -e VLM_PROVIDER=mock -e TTS_PROVIDER=mock -e VAD_PROVIDER=energy \
+            voice-agent
+          for i in $(seq 1 40); do curl -fs localhost:8000/api/health && exit 0; sleep 1; done
+          docker logs agent; exit 1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: End-to-end benchmark against the container (spoken turns + barge-in)
+        run: |
+          python -m bench.make_test_assets
+          python -m bench.run_latency_bench --url ws://localhost:8000/ws --runs 4 --barge-in 3 --strict
+      - name: Container logs
+        if: always()
+        run: docker logs agent

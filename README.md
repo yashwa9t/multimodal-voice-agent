@@ -22,6 +22,17 @@ webcam + mic ──WebSocket──► VAD ─► streaming ASR ─┐
 | Clean async / event-driven design | Every component is an independent asyncio task that only talks through a typed event bus | `app/bus.py`, `app/events.py`, `app/session.py` |
 | Profiling + reproducible benchmarks | Per-turn timestamps from server *and* browser clocks → JSONL, live waterfall in the UI, scripted benchmark client, unit + end-to-end tests, Docker | `app/metrics.py`, `bench/`, `tests/` |
 
+### Evaluation criteria → evidence (where a reviewer can check each point)
+
+| Criterion (points) | Measured result | Evidence / how to reproduce |
+|---|---|---|
+| Phase 1: transport robustness + VAD precision (15) | Silero: 8/8 questions found at every noise level down to 5 dB SNR, 0 cut-offs at 200 ms thinking pauses, 0 false barge-ins/min (energy baseline: 0/8 at 10 dB, 15.7 false barge-ins/min). Client reconnects automatically; malformed/oversized/out-of-order input is rejected without dropping the session | `bench/results/vad_eval.md` (`python -m bench.eval_vad`), `tests/test_transport_robustness.py` |
+| Phase 2: frame filtering, compute vs. information (15) | 8 of 450 frames sent (98% fewer), all 6 scene changes caught, max delay 0.2 s; 2 × 280 tokens per question instead of 1,120 per frame | `bench/results/frame_filter.md` (`python -m bench.eval_frame_filter`) |
+| Phase 3: pipelined TTFAB over many runs + visual-verbal accuracy (25) | p50 time to first answer audio: **2681 ms → 930 ms** (laptop baseline → US server with all fixes), 11/12 correct; first sound (acknowledgment) 109 ms, reported separately | `bench/results/ablation_*.md` (`python -m bench.run_ablation --runs 12`) |
+| Phase 4: barge-in cancellation time (15) | detect → generation + playback cancelled: 0–1 ms server, 1–2 ms browser (real browser run); speech onset → stopped ≈ 100 ms | browser latency panel, `python -m bench.run_latency_bench --barge-in 10` |
+| Architecture: async, event-driven, decoupled (15) | every component is an independent asyncio task talking only through a typed event bus; providers swappable by config | `app/bus.py`, `app/events.py`, `app/session.py`, `docs/ARCHITECTURE.md` |
+| Code quality, docs, reproducibility (15) | 36+ automated tests; GitHub CI runs the tests, both evaluations, and builds + starts the Docker image and benchmarks it end to end on every push; offline mock mode needs no keys | `.github/workflows/ci.yml`, `tests/`, `Dockerfile`, `docs/` |
+
 ### Latency features (each can be switched on/off and measured)
 
 | feature | setting | what it does |
@@ -29,6 +40,8 @@ webcam + mic ──WebSocket──► VAD ─► streaming ASR ─┐
 | Speculative start | `VAD_EAGER_PAUSE_MS=160` | starts the reply at a short pause; audio held until the turn is confirmed |
 | Low-res images | `VLM_MEDIA_RESOLUTION=low`, `VISION_MAX_FRAMES_PER_TURN=2` | 280 instead of 1,120 tokens per picture on Gemini 3 → faster first token |
 | Smart turn detection | `TURN_DETECTOR=flux` | Deepgram Flux ends turns by understanding words, not just silence; local VAD keeps timing + instant barge-in |
+| Describe ahead | `VISION_MODE=describe` | each new keyframe is described in the background (~60 words); questions carry that text instead of pictures, so the image work happens before the user finishes talking. Falls back to images if the current view isn't described yet |
+| Fast answer model | `ANSWER_PROVIDER=groq`, `ANSWER_MODEL=llama-3.1-8b-instant` | with describe ahead, a fast *text* model answers from the description |
 | Faster vision model | `VLM_PROVIDER=groq` + `GROQ_API_KEY` | Groq-hosted vision model with reasoning off; compare with `python -m scripts.check_providers --groq` |
 | Think while listening | `SPECULATE_ON_INTERIM=true` | starts the reply from the *live* transcript as soon as it reads like a finished sentence; spoken only if the final transcript matches |
 | Speak at early end-of-turn | `FLUX_COMMIT_ON_EAGER=true` | with Flux, starts speaking at EagerEndOfTurn (~0.25 s earlier); if you keep talking, the reply is interrupted like a barge-in |

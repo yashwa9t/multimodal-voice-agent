@@ -35,8 +35,9 @@ log = logging.getLogger("session")
 
 
 class Session:
-    def __init__(self, ws: WebSocket, s: Settings, llm: LLMClient, tts: TTSEngine, ack=None):
+    def __init__(self, ws: WebSocket, s: Settings, llm: LLMClient, tts: TTSEngine, ack=None, answer_llm=None):
         self.ack = ack
+        self.answer_llm = answer_llm
         self.ws = ws
         self.s = s
         self.llm = llm
@@ -63,7 +64,14 @@ class Session:
             log.error("ASR unavailable: %s", e)
             await transport.send_json({"type": "error", "source": "asr", "message": str(e)})
         vision = VisualBuffer(bus, s)
-        orch = Orchestrator(bus, self.llm, self.tts, vision, s, cancelled, ack=self.ack)
+        describer = None
+        if s.vision_mode == "describe":
+            from .describer import SceneDescriber
+
+            describer = SceneDescriber(s, self.llm)
+            vision.listeners.append(describer.on_keyframe)
+        orch = Orchestrator(bus, self.llm, self.tts, vision, s, cancelled, ack=self.ack,
+                            describer=describer, answer_llm=self.answer_llm)
         metrics = MetricsRecorder(bus, s, self.id)
 
         components = {"writer": transport.writer(), "vad": vad.run(), "vision": vision.run(), "orchestrator": orch.run(), "metrics": metrics.run()}
@@ -93,12 +101,19 @@ class Session:
         try:
             await transport.reader()
         finally:
-            log.info("session %s ended (audio frames=%d, video frames=%d)", self.id, transport.audio_frames_in, transport.video_frames_in)
+            log.info(
+                "session %s ended (audio frames=%d, video frames=%d, rejected=%d, out-of-order=%d, audio gaps=%d)",
+                self.id, transport.audio_frames_in, transport.video_frames_in,
+                transport.rejected, transport.out_of_order, transport.audio_gaps,
+            )
             for t in tasks:
                 t.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
             if asr_proc is not None:
                 await asr_proc.close()
+            if describer is not None:
+                await describer.close()
+                log.info("session %s: %d keyframes described, %d superseded", self.id, describer.described, describer.superseded)
             metrics.flush()
 
     @staticmethod

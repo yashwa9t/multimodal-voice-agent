@@ -186,6 +186,7 @@ class VisualBuffer:
         self._latest: tuple[VideoFrame, FrameFeatures] | None = None
         self._last_status = 0.0
         self._frame_times: collections.deque[float] = collections.deque(maxlen=600)
+        self.listeners: list = []  # called with every keyframe kept (e.g. SceneDescriber.on_keyframe)
 
     async def run(self) -> None:
         sub = self.bus.subscribe(VideoFrame)
@@ -228,6 +229,11 @@ class VisualBuffer:
         )
         self.stats.kept += 1
         self.stats.reasons[reason] += 1
+        for listener in self.listeners:
+            try:
+                listener(self.keyframes[-1])
+            except Exception as e:
+                log.warning("keyframe listener failed: %s", e)
 
     def select_for_turn(self, utterance_start_t: float | None) -> tuple[list[Keyframe], dict]:
         """Keyframes to attach to a model request, plus accounting for the report."""

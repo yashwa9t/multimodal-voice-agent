@@ -56,6 +56,10 @@ log = logging.getLogger("transport")
 
 KIND_AUDIO = 1
 KIND_VIDEO = 2
+MAX_AUDIO_BYTES = 8192  # 32 ms at 16 kHz is 1,024 bytes; allow larger client frames, reject absurd ones
+MAX_VIDEO_BYTES = 2_000_000  # a downscaled JPEG is ~20-60 KB
+MAX_TEXT_CHARS = 200_000  # restore_history can carry a few KB; anything huge is rejected
+SEQ_RESET_WINDOW = 1_000  # a seq far *below* the last one means the client restarted counting: accept it
 
 
 class WebSocketTransport:
@@ -67,6 +71,11 @@ class WebSocketTransport:
         self.closed = False
         self.audio_frames_in = 0
         self.video_frames_in = 0
+        # robustness counters (logged at session end, checked by tests)
+        self.rejected = 0  # malformed / oversized messages
+        self.out_of_order = 0  # late or duplicate frames, dropped so the timeline stays monotonic
+        self.audio_gaps = 0  # audio frames that never arrived (counted, not fatal)
+        self._last_seq = {KIND_AUDIO: -1, KIND_VIDEO: -1}
 
     # ---------------------------------------------------------------- input
     async def reader(self) -> None:
@@ -76,31 +85,58 @@ class WebSocketTransport:
                 if msg["type"] == "websocket.disconnect":
                     break
                 data = msg.get("bytes")
-                if data is not None:
-                    self._on_binary(data)
-                elif msg.get("text") is not None:
-                    self._on_text(msg["text"])
+                try:
+                    if data is not None:
+                        self._on_binary(data)
+                    elif msg.get("text") is not None:
+                        self._on_text(msg["text"])
+                except Exception:  # one bad message must never end the session
+                    self.rejected += 1
+                    log.exception("dropped a message that could not be handled")
         except WebSocketDisconnect:
             pass
         finally:
             self.closed = True
 
     def _on_binary(self, b: bytes) -> None:
-        if len(b) < 5:
+        if len(b) < 5 or b[0] not in (KIND_AUDIO, KIND_VIDEO):
+            self.rejected += 1
             return
         kind = b[0]
         seq = int.from_bytes(b[1:5], "little")
+        payload = b[5:]
+        if kind == KIND_AUDIO:
+            ok = 0 < len(payload) <= MAX_AUDIO_BYTES and len(payload) % 2 == 0  # PCM16: whole samples only
+        else:
+            ok = 0 < len(payload) <= MAX_VIDEO_BYTES and payload[:2] == b"\xff\xd8"  # must be a JPEG
+        if not ok:
+            self.rejected += 1
+            return
+        last = self._last_seq[kind]
+        if seq <= last and last - seq < SEQ_RESET_WINDOW:
+            self.out_of_order += 1  # late or duplicate: never feed old audio/video into the timeline
+            return
+        if kind == KIND_AUDIO and last >= 0 and seq > last + 1:
+            self.audio_gaps += seq - last - 1
+        self._last_seq[kind] = seq
         if kind == KIND_AUDIO:
             self.audio_frames_in += 1
-            self.bus.publish(AudioFrame(seq=seq, pcm=b[5:]))
-        elif kind == KIND_VIDEO:
+            self.bus.publish(AudioFrame(seq=seq, pcm=payload))
+        else:
             self.video_frames_in += 1
-            self.bus.publish(VideoFrame(seq=seq, jpeg=b[5:]))
+            self.bus.publish(VideoFrame(seq=seq, jpeg=payload))
 
     def _on_text(self, text: str) -> None:
+        if len(text) > MAX_TEXT_CHARS:
+            self.rejected += 1
+            return
         try:
             data = json.loads(text)
         except json.JSONDecodeError:
+            self.rejected += 1
+            return
+        if not isinstance(data, dict):
+            self.rejected += 1
             return
         typ = data.get("type")
         if typ == "text_input" and str(data.get("text", "")).strip():
@@ -165,6 +201,7 @@ class WebSocketTransport:
                     "user_text": ev.user_text,
                     "speculative": ev.speculative,
                     "frames": ev.n_frames,
+                    "vision": ev.vision,
                 }
             )
         elif isinstance(ev, BotText):

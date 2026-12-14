@@ -40,7 +40,7 @@ function turn(id) {
 }
 function setState(state) {
   const b = $('stateBadge');
-  const labels = { idle: 'idle', listening: 'listening', user: 'you are speaking', thinking: 'thinking…', speaking: 'bot speaking' };
+  const labels = { idle: 'idle', listening: 'listening', user: 'you are speaking', thinking: 'thinking…', speaking: 'bot speaking', reconnecting: 'reconnecting…' };
   b.textContent = labels[state] || state; b.className = 'state-badge ' + state;
 }
 
@@ -108,10 +108,51 @@ function connect() {
     ws.binaryType = 'arraybuffer';
     ws.onopen = () => { $('connDot').classList.add('on'); resolve(); };
     ws.onerror = () => reject(new Error('WebSocket connection failed (is the server running?)'));
-    ws.onclose = () => { $('connDot').classList.remove('on'); if (S.running) { toast('Disconnected from server'); stop(); } };
+    ws.onclose = () => {
+      $('connDot').classList.remove('on');
+      if (S.ws === ws && S.running) reconnect(); // network blip / server restart: don't give up
+    };
     ws.onmessage = onMessage;
     S.ws = ws;
   });
+}
+
+// The connection dropped while running: keep the mic, camera and audio graph alive, reopen the
+// WebSocket with exponential backoff, then send the conversation so far so the assistant keeps
+// its context. Audio captured while offline is dropped (only fresh audio matters in a live call).
+async function reconnect() {
+  if (S.reconnecting) return;
+  S.reconnecting = true;
+  if (S.playNode) S.playNode.port.postMessage({ type: 'flush' }); // stale bot audio must not play on
+  setState('reconnecting');
+  for (let attempt = 0; S.running && attempt < 8; attempt++) {
+    await new Promise((r) => setTimeout(r, Math.min(4000, 250 * 2 ** attempt)));
+    if (!S.running) break;
+    toast(`Connection lost: reconnecting (try ${attempt + 1})…`);
+    try {
+      S.audioSeq = 0; S.videoSeq = 0; S.captureTimes.clear(); // a new server session numbers from 0
+      await connect();
+      send({ type: 'restore_history', turns: conversationSoFar() });
+      S.reconnects = (S.reconnects || 0) + 1;
+      toast('Reconnected: conversation restored');
+      setState('listening');
+      S.reconnecting = false;
+      return;
+    } catch (_) { /* try again */ }
+  }
+  S.reconnecting = false;
+  if (S.running) { toast('Could not reconnect to the server'); stop(); }
+}
+
+function conversationSoFar() {
+  const turns = [];
+  document.querySelectorAll('#log .msg').forEach((el) => {
+    if (el.classList.contains('draft')) return;
+    const role = el.classList.contains('user') ? 'user' : el.classList.contains('bot') ? 'assistant' : null;
+    const text = (el.firstChild && el.firstChild.nodeType === 3 ? el.firstChild.textContent : el.textContent || '').trim();
+    if (role && text) turns.push({ role, text });
+  });
+  return turns.slice(-12);
 }
 
 // ------------------------------------------------------------------- uplink
@@ -278,7 +319,8 @@ function onTurnStart(m) {
   t.speechEndSeq = m.speech_end_seq;
   if (m.speech_end_seq < 0) t.textSentAt = S.lastTextSentAt;
   if (S.draftEl) { S.draftEl.remove(); S.draftEl = null; }
-  addMsg('user', m.user_text, `${m.frames} frame(s) attached${m.speculative ? ' · speculative start' : ''}`);
+  const seen = m.vision === 'description' ? 'camera view described ahead' : `${m.frames} frame(s) attached`;
+  addMsg('user', m.user_text, `${seen}${m.speculative ? ' · speculative start' : ''}`);
   t.el = addMsg('bot', '');
   S.lastTurnId = m.turn_id;
   setState('thinking');

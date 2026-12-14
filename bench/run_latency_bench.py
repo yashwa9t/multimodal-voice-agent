@@ -233,6 +233,7 @@ async def main() -> None:
     ap.add_argument("--barge-in", type=int, default=0, help="number of barge-in trials")
     ap.add_argument("--cases", default="", help="comma-separated case ids (default: all)")
     ap.add_argument("--gap", type=float, default=0.0, help="extra seconds between runs (free API tiers are rate-limited)")
+    ap.add_argument("--strict", action="store_true", help="exit with an error if any run fails or barge-in exceeds 150 ms (for CI)")
     args = ap.parse_args()
 
     if not (DATA / "red_circle.jpg").exists():
@@ -268,6 +269,12 @@ async def main() -> None:
     base = write_report(rows, barge, health, tag)
     print("\n" + base.with_suffix(".md").read_text())
     print(f"saved {base}.{{json,csv,md,png}}")
+    if args.strict:
+        failed = [r for r in rows if "error" in r]
+        slow = [b for b in barge if (b.get("barge_cancel_ms") or 0) > 150]
+        if failed or slow or not rows:
+            print(f"STRICT: {len(failed)} failed runs, {len(slow)} barge-ins over 150 ms")
+            raise SystemExit(1)
 
 
 if __name__ == "__main__":
