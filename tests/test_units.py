@@ -135,3 +135,15 @@ def test_config_warnings_catch_common_mistakes():
     assert config_warnings(Settings(_env_file=None, vlm_provider="gemini")) == []
     w = " ".join(config_warnings(Settings(_env_file=None, turn_detector="flux", vad_end_silence_ms=150, vlm_reasoning_effort="high")))
     assert "DEEPGRAM_API_KEY" in w and "cut people off" in w and "thinking" in w
+
+
+def test_hard_cases_have_images_and_unique_ids():
+    from bench.assets import CASES, HARD_CASES, make_images
+
+    imgs = make_images()
+    ids = [c["id"] for c in CASES + HARD_CASES]
+    assert len(ids) == len(set(ids))  # audio files are named by id
+    for c in HARD_CASES:
+        assert all(name in imgs for name, _ in c["images"]) and c["expect"]
+    order = [c["id"] for c in HARD_CASES]
+    assert order.index("memory_ask") == order.index("memory_show") + 1  # asked right after, same conversation

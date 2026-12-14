@@ -27,7 +27,7 @@ from pathlib import Path
 import numpy as np
 
 from app.audio import float32_to_pcm16, read_wav_mono16, resample
-from bench.assets import CASES, DATA, synthetic_speech, write_images
+from bench.assets import CASES, DATA, HARD_CASES, synthetic_speech, write_images
 from bench.client import BenchClient, first_voiced_frame, now_ms
 
 RESULTS = Path(__file__).resolve().parent / "results"
@@ -166,12 +166,12 @@ def stats(vals: list[float]) -> dict:
     }
 
 
-def write_report(rows: list[dict], barge: list[dict], health: dict, tag: str) -> Path:
+def write_report(rows: list[dict], barge: list[dict], health: dict, tag: str, cases: list[dict] | None = None) -> Path:
     RESULTS.mkdir(parents=True, exist_ok=True)
     base = RESULTS / f"latency_{tag}"
     ok = [r for r in rows if "error" not in r]
     summary = {k: stats([r.get(k) for r in ok]) for k in ["client_ttfab_ms", "client_first_sound_ms", "ttfab_server_ms", "first_sound_server_ms", "ttfab_after_endpoint_ms", "vad_endpoint_ms", "speculative_head_start_ms"] + STAGES}
-    acc = {c["id"]: None for c in CASES}
+    acc = {c["id"]: None for c in (cases or CASES)}
     for cid in acc:
         rs = [r for r in ok if r["case"] == cid]
         acc[cid] = f"{sum(r['correct'] for r in rs)}/{len(rs)}" if rs else "-"
@@ -232,13 +232,16 @@ async def main() -> None:
     ap.add_argument("--text", action="store_true", help="send typed questions instead of audio")
     ap.add_argument("--barge-in", type=int, default=0, help="number of barge-in trials")
     ap.add_argument("--cases", default="", help="comma-separated case ids (default: all)")
+    ap.add_argument("--hard", action="store_true", help="the harder question set (left/right, small text, counting 6, "
+                    "partly hidden, clutter, dim light, memory across turns)")
     ap.add_argument("--gap", type=float, default=0.0, help="extra seconds between runs (free API tiers are rate-limited)")
     ap.add_argument("--strict", action="store_true", help="exit with an error if any run fails or barge-in exceeds 150 ms (for CI)")
     args = ap.parse_args()
 
-    if not (DATA / "red_circle.jpg").exists():
+    if not (DATA / "small_sign.jpg").exists():
         write_images()
-    cases = [c for c in CASES if not args.cases or c["id"] in args.cases.split(",")]
+    pool = HARD_CASES if args.hard else CASES
+    cases = [c for c in pool if not args.cases or c["id"] in args.cases.split(",")]
     import httpx
 
     http_base = args.url.replace("ws://", "http://").replace("wss://", "https://").rsplit("/ws", 1)[0]
@@ -265,8 +268,8 @@ async def main() -> None:
                 b = await run_barge_in(client, cases[i % len(cases)], ipcm, onset)
                 barge.append(b)
                 print(f"[barge {i + 1}/{args.barge_in}] {b}")
-    tag = time.strftime("%Y%m%d-%H%M%S") + ("-text" if args.text else "")
-    base = write_report(rows, barge, health, tag)
+    tag = time.strftime("%Y%m%d-%H%M%S") + ("-text" if args.text else "") + ("-hard" if args.hard else "")
+    base = write_report(rows, barge, health, tag, cases)
     print("\n" + base.with_suffix(".md").read_text())
     print(f"saved {base}.{{json,csv,md,png}}")
     if args.strict:

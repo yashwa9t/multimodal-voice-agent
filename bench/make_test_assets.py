@@ -18,7 +18,7 @@ import numpy as np
 
 from app.audio import encode_wav, float32_to_pcm16, pcm16_to_float32, resample
 from app.config import get_settings
-from bench.assets import CASES, DATA, INTERRUPT_TEXT, synthetic_speech, write_images
+from bench.assets import CASES, DATA, HARD_CASES, INTERRUPT_TEXT, synthetic_speech, write_images
 
 AUDIO_DIR = DATA / "audio"
 
@@ -45,7 +45,7 @@ async def main() -> None:
     AUDIO_DIR.mkdir(parents=True, exist_ok=True)
     s = get_settings()
     mode = args.tts or s.tts_provider
-    texts = {c["id"]: c["question"] for c in CASES} | {"interrupt": INTERRUPT_TEXT}
+    texts = {c["id"]: c["question"] for c in CASES + HARD_CASES} | {"interrupt": INTERRUPT_TEXT}
 
     if mode in ("synthetic", "mock"):
         for i, (cid, text) in enumerate(texts.items()):
