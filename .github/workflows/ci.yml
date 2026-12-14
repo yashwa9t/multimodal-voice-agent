@@ -50,7 +50,7 @@ jobs:
       - run: pip install -r requirements.txt
       - name: End-to-end benchmark against the container (spoken turns + barge-in)
         run: |
-          python -m bench.make_test_assets
+          python -m bench.make_test_assets --tts synthetic
           python -m bench.run_latency_bench --url ws://localhost:8000/ws --runs 4 --barge-in 3 --strict
       - name: Container logs
         if: always()

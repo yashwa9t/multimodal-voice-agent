@@ -288,9 +288,9 @@ def main() -> None:
                 groups.setdefault((r["kept_per_min"], r["mean_delay_s"], r["freshness_pct"]), []).append(n)
             fig, ax = plt.subplots(figsize=(7, 4.2))
             for (x, y, fresh), names in groups.items():
-                adaptive = names[0].startswith("adaptive")
-                label = ("adaptive thr=" + "/".join(n.split("=")[1] for n in names)) if adaptive else ", ".join(names)
-                ax.scatter(x, y, s=20 + 2 * fresh, color="#3fb6a8" if adaptive else "#8b949e")
+                is_adaptive = names[0].startswith("adaptive")
+                label = ("adaptive thr=" + "/".join(n.split("=")[1] for n in names)) if is_adaptive else ", ".join(names)
+                ax.scatter(x, y, s=20 + 2 * fresh, color="#3fb6a8" if is_adaptive else "#8b949e")
                 ax.annotate(f"{label} ({fresh:.0f}% fresh)", (x, y), fontsize=7, xytext=(5, 5), textcoords="offset points")
             ax.set_xscale("log")
             ax.set_xlabel("images kept per minute (cost, log scale)")
