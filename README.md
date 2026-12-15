@@ -24,7 +24,7 @@ webcam + mic ──WebSocket──► VAD ─► streaming ASR ─┐
 
 ### Evaluation criteria → evidence (where a reviewer can check each point)
 
-Short version with commands: [`docs/REVIEWER_GUIDE.md`](docs/REVIEWER_GUIDE.md).
+Short version with commands: [`docs/REVIEWER_GUIDE.md`](docs/REVIEWER_GUIDE.md). Third-party libraries, licenses and services: [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md).
 
 | Criterion (points) | Measured result | Evidence / how to reproduce |
 |---|---|---|
