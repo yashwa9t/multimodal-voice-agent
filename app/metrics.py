@@ -211,6 +211,7 @@ class MetricsRecorder:
                     "interrupted": r.get("interrupted", False),
                     "frames_sent": r.get("frames_sent"),
                     "frames_in_window": r.get("frames_in_window"),
+                    "vision_path": r.get("vision_path"),
                     **derive(r),
                     **timeline(r),
                 }

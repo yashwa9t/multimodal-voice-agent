@@ -264,6 +264,38 @@ def test_rate_limited_request_is_retried():
     asyncio.run(main())
 
 
+def test_tts_uses_an_idle_connection_and_avoids_a_just_cancelled_one():
+    async def chunks(*texts):
+        for x in texts:
+            yield x
+
+    async def main():
+        async with fake_http() as base:
+            tts = DeepgramTTS(SETTINGS)
+            tts.url = f"{base}/v1/speak?model=aura-2-thalia-en&encoding=linear16&sample_rate=24000&container=wav"
+            assert len(tts.clients) == 2
+
+            # a reply that is thrown away mid-stream (cancelled)...
+            async def consume_and_get_cancelled():
+                async for _ in tts.synthesize(chunks("first reply")):
+                    await asyncio.sleep(10)
+
+            task = asyncio.create_task(consume_and_get_cancelled())
+            await asyncio.sleep(0.15)
+            busy = tts.picks[-1]
+            # ...while it runs, a new reply takes the *other* connection
+            pcm = b"".join([b async for b in tts.synthesize(chunks("second reply"))])
+            assert pcm and tts.picks[-1] != busy
+            task.cancel()
+            await asyncio.wait([task])
+            # right after the cancel, the next reply still avoids that connection
+            _ = [b async for b in tts.synthesize(chunks("third reply"))]
+            assert tts.picks[-1] != busy
+            await tts.close()
+
+    asyncio.run(main())
+
+
 def test_refused_optional_field_is_dropped_and_remembered():
     async def main():
         async with fake_http() as base:

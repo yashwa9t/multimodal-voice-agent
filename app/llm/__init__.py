@@ -16,7 +16,7 @@ def groq_settings(s: Settings) -> Settings:
     })
 
 
-GROQ_ANSWER_DEFAULT = "openai/gpt-oss-20b"  # Groq's replacement for llama-3.1-8b-instant (retired Aug 2026)
+GROQ_ANSWER_DEFAULT = "qwen/qwen3.8-27b"  # fastest measured on Groq: ~75 ms to the first word (text, thinking off)
 
 
 def groq_reasoning_effort(model: str) -> str:

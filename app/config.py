@@ -16,8 +16,10 @@ DEFAULT_SYSTEM_PROMPT = (
     "left and right as they appear in the image; name colours plainly. If something is too small, "
     "blurry, dark, partly hidden or out of view, say so in a few words instead of guessing. In "
     "follow-up questions, words like it, that or the one refer to what was just discussed, and you may "
-    "use the earlier conversation to answer questions about what was shown before. Don't describe "
-    "the scene unless asked."
+    "use the earlier conversation to answer questions about what was shown before. The question comes "
+    "from speech recognition and may contain a misheard word: if a word makes no sense for the scene, "
+    "answer for the closest-sounding word that does (shake may mean shape). Don't describe the scene "
+    "unless asked."
 )
 
 
@@ -127,11 +129,14 @@ class Settings(BaseSettings):
     #           questions then carry ~60 words of text instead of pictures, and can go to a fast text model
     vision_mode: str = "images"
     answer_provider: str = ""  # describe mode: "" = the VLM itself, or groq / gemini / openai for a faster text model
-    answer_model: str = ""  # e.g. openai/gpt-oss-20b or qwen/qwen3.8-27b on Groq
+    answer_model: str = ""  # default on Groq: qwen/qwen3.8-27b (thinking off); openai/gpt-oss-20b also works
     # ANSWER_PROVIDER=openai: any OpenAI-compatible service (Claude, Together, a local server...)
     answer_base_url: str = ""  # e.g. https://api.anthropic.com/v1/
     answer_api_key: str = ""
     answer_reasoning_effort: str = ""  # "" = don't send the field
+    # describe mode: when the scene changed right before the question, start the picture request and
+    # let the description answer instead if it is ready first (app/orchestrator.py _answer_deltas)
+    describe_race: bool = True
 
     # ------------------------------------------- instant acknowledgment (perceived latency)
     ack_enabled: bool = False  # play a short "Hmm." if the answer isn't ready right after your turn ends

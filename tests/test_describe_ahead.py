@@ -113,10 +113,121 @@ def test_answer_model_settings():
     assert qwen.vlm_reasoning_effort == "none"
     # default Groq answer model is a current one, not the retired llama-3.1-8b-instant
     groq_ans = make_answer_llm(Settings(_env_file=None, vision_mode="describe", answer_provider="groq", groq_api_key="gsk_x"))
-    assert groq_ans.s.vlm_model == "openai/gpt-oss-20b" and groq_ans.s.vlm_base_url.startswith("https://api.groq.com")
+    assert groq_ans.s.vlm_model == "qwen/qwen3.8-27b" and groq_ans.s.vlm_reasoning_effort == "none" and groq_ans.s.vlm_base_url.startswith("https://api.groq.com")
     # any OpenAI-compatible service (e.g. Claude) with its own URL and key; the VLM's thinking setting is not inherited
     claude = make_answer_llm(Settings(_env_file=None, vision_mode="describe", answer_provider="openai", vlm_reasoning_effort="minimal",
                                       answer_base_url="https://api.anthropic.com/v1/", answer_api_key="sk-ant-x",
                                       answer_model="claude-haiku-5-5"))
     assert claude.s.vlm_base_url == "https://api.anthropic.com/v1/" and claude.s.vlm_api_key == "sk-ant-x"
     assert claude.s.vlm_model == "claude-haiku-5-5" and claude.s.vlm_reasoning_effort == ""
+
+
+class FailingLLM(FakeLLM):
+    async def stream(self, messages):
+        self.calls.append(messages)
+        await asyncio.sleep(0.005)
+        raise RuntimeError("429 rate limited")
+        yield ""  # pragma: no cover  (makes this an async generator)
+
+
+def _race_setup(describe_ms: float, picture_ms: float):
+    """Scene changed right before the question: keyframe 11's description is being written."""
+    bus = EventBus()
+    describer_llm = FakeLLM("A yellow star in the centre.", delay_ms=describe_ms)
+    picture_llm = FakeLLM("I see a star.", delay_ms=picture_ms)  # the vision model answering from the image
+    answer_llm = FakeLLM("A yellow star.")
+    vision = VisualBuffer(bus, S)
+    d = SceneDescriber(S, describer_llm)
+    frame = kf(11)
+    vision.keyframes.append(frame)
+    d.on_keyframe(frame)  # description starts now
+    o = Orchestrator(bus, picture_llm, make_tts(S), vision, S, set(), describer=d, answer_llm=answer_llm)
+    return o, d, picture_llm, answer_llm
+
+
+def test_description_being_written_wins_the_race_when_ready_first():
+    async def main():
+        o, d, picture_llm, answer_llm = _race_setup(describe_ms=60, picture_ms=400)
+        o.handle(TextInput(text="What do you see right now?"))
+        turn = o.active
+        assert turn.race_caption_seq == 11 and turn.trace["vision_path"].startswith("images (racing")
+        await asyncio.wait_for(turn.task, 2)
+        assert turn.trace["vision_path"].startswith("description")
+        assert turn.full_text.strip() == "A yellow star."  # the fast model answered from the description
+        assert answer_llm.calls and not has_image(answer_llm.calls[-1])
+        assert "A yellow star in the centre." in answer_llm.calls[-1][-1]["content"]
+        assert 40 <= turn.trace["description_wait_ms"] < 300
+        await d.close()
+
+    asyncio.run(main())
+
+
+def test_picture_keeps_answering_when_it_is_faster_than_the_description():
+    async def main():
+        o, d, picture_llm, answer_llm = _race_setup(describe_ms=1000, picture_ms=50)
+        o.handle(TextInput(text="What do you see right now?"))
+        turn = o.active
+        await asyncio.wait_for(turn.task, 2)
+        assert turn.full_text.strip() == "I see a star."  # the request already running was kept
+        assert turn.trace["vision_path"] == "images (description not ready)"
+        assert len(picture_llm.calls) == 1 and has_image(picture_llm.calls[0]) and not answer_llm.calls
+        await d.close()
+
+    asyncio.run(main())
+
+
+def test_vision_model_answers_if_the_fast_model_fails():
+    async def main():
+        bus = EventBus()
+        vision_llm = FakeLLM("It's red.")
+        vision = VisualBuffer(bus, S)
+        d = SceneDescriber(S, FakeLLM("A red mug on a desk."))
+        frame = kf(5)
+        vision.keyframes.append(frame)
+        d.on_keyframe(frame)
+        await asyncio.sleep(0.05)  # described before the question
+        failing = FailingLLM("x")
+        o = Orchestrator(bus, vision_llm, make_tts(S), vision, S, set(), describer=d, answer_llm=failing)
+        o.handle(TextInput(text="What colour is the mug?"))
+        turn = o.active
+        await asyncio.wait_for(turn.task, 2)
+        assert failing.calls and turn.error is None
+        assert turn.full_text.strip() == "It's red."  # answered from the picture instead
+        assert turn.trace["vision_path"] == "images (fast model failed)" and "429" in turn.trace["answer_fallback"]
+        assert has_image(vision_llm.calls[-1])
+        await d.close()
+
+    asyncio.run(main())
+
+
+def test_barge_in_during_the_race_cancels_both_requests():
+    async def main():
+        o, d, picture_llm, answer_llm = _race_setup(describe_ms=5000, picture_ms=5000)
+        o.handle(TextInput(text="What do you see right now?"))
+        turn = o.active
+        await asyncio.sleep(0.05)
+        turn.task.cancel()
+        await asyncio.gather(turn.task, return_exceptions=True)
+        assert turn.task.cancelled() and not answer_llm.calls
+        await d.close()
+
+    asyncio.run(main())
+
+
+def test_description_saves_the_turn_if_the_picture_request_fails():
+    async def main():
+        bus = EventBus()
+        vision = VisualBuffer(bus, S)
+        d = SceneDescriber(S, FakeLLM("A yellow star in the centre.", delay_ms=60))
+        frame = kf(12)
+        vision.keyframes.append(frame)
+        d.on_keyframe(frame)
+        answer_llm = FakeLLM("A yellow star.")
+        o = Orchestrator(bus, FailingLLM("x"), make_tts(S), vision, S, set(), describer=d, answer_llm=answer_llm)
+        o.handle(TextInput(text="What do you see right now?"))
+        turn = o.active
+        await asyncio.wait_for(turn.task, 2)
+        assert turn.error is None and turn.full_text.strip() == "A yellow star."
+        await d.close()
+
+    asyncio.run(main())

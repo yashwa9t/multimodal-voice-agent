@@ -112,6 +112,9 @@ async def run_turn(client: BenchClient, case: dict, text_mode: bool, timeout: fl
         last = m[-1]
         for k in ["ttfab_server_ms", "first_sound_server_ms", "ttfab_after_endpoint_ms", "vad_endpoint_ms", "speculative_head_start_ms", "frames_in_window"] + STAGES:
             row[k] = last.get(k)
+        if last.get("vision_path"):  # final path (a turn can switch to the description after it started)
+            row["vision_path"] = last["vision_path"]
+            row["vision"] = "description" if last["vision_path"].startswith("description") else "images"
     await finish_playback(client, tid, t_first)
     return row
 

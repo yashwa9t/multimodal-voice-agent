@@ -24,7 +24,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, AsyncIterator
 
 from .audio import pcm_duration_ms
 from .bus import EventBus
@@ -60,6 +60,7 @@ def _norm(text: str) -> str:
     return " ".join("".join(c.lower() if c.isalnum() or c.isspace() or c == "'" else " " for c in text).split())
 
 
+RACE_MAX_S = 3.0  # describe mode: longest wait for a description that is being written
 PLAYBACK_MARGIN_MS = 350.0  # network + client buffering slack when estimating "bot still audible"
 
 
@@ -102,6 +103,9 @@ class Turn:
     error: str | None = None
     provisional: bool = False  # started from a live (interim) transcript; waiting for the final one
     history_idx: int | None = None
+    history_snapshot: list[dict] = field(default_factory=list)  # conversation as it was when the turn started
+    race_caption_seq: int | None = None  # describe mode: keyframe whose description is being written right now
+    fallback_messages: list[dict] | None = None  # picture request, if the fast text model fails
     trace: dict[str, Any] = field(default_factory=dict)
 
 
@@ -286,18 +290,28 @@ class Orchestrator:
         onset = self.utt_onsets.get(p.utt_id) if p else None
         frames, frame_info = self.vision.select_for_turn(onset)
         turn.frames = frames
+        # messages are built now, before _commit() adds this question to the history
+        turn.history_snapshot = list(self.history[-2 * self.s.history_turns :])
         captions = self.describer.captions_for(frames) if self.describer is not None else None
         if captions:
             # describe-ahead: the current view was already put into words; answer from text
-            turn.messages = self._build_messages(text, [], captions)  # built now, before _commit()
+            turn.messages = self._build_messages(text, [], captions, turn.history_snapshot)
             turn.llm = self.answer_llm or self.llm
+            if turn.llm is not self.llm:
+                turn.fallback_messages = self._build_messages(text, frames, history=turn.history_snapshot)
             frame_info = {**frame_info, "vision_path": "description", "image_tokens_sent": 0,
                           "description_age_ms": round(now_ms() - captions[-1].t_ready, 1),
                           "description_ms": round(captions[-1].describe_ms, 1)}
         else:
-            turn.messages = self._build_messages(text, frames)  # built now, before _commit() touches history
+            turn.messages = self._build_messages(text, frames, history=turn.history_snapshot)
             if self.describer is not None:
-                frame_info = {**frame_info, "vision_path": "images (description not ready)"}
+                if frames and self.s.describe_race and self.describer.describing(frames[-1].seq):
+                    # the scene just changed and its description is being written: the picture request
+                    # starts now, and the description answers instead if it is ready first
+                    turn.race_caption_seq = frames[-1].seq
+                    frame_info = {**frame_info, "vision_path": "images (racing the description)"}
+                else:
+                    frame_info = {**frame_info, "vision_path": "images (description not ready)"}
         turn.trace.update(
             turn_id=turn.id,
             user_text=text,
@@ -347,14 +361,13 @@ class Orchestrator:
 
     async def _run_turn(self, turn: Turn) -> None:
         tr = turn.trace
-        messages = turn.messages
         chunks: asyncio.Queue[str | None] = asyncio.Queue()
 
         async def produce() -> None:
             chunker = SpeechChunker()
             try:
                 tr["t_llm_request"] = now_ms()
-                async for delta in (turn.llm or self.llm).stream(messages):
+                async for delta in self._answer_deltas(turn):
                     if "t_llm_first_token" not in tr:
                         tr["t_llm_first_token"] = now_ms()
                     turn.full_text += delta
@@ -386,6 +399,77 @@ class Orchestrator:
         finally:
             if not producer.done():
                 producer.cancel()
+
+    async def _answer_deltas(self, turn: Turn) -> AsyncIterator[str]:
+        """The model's answer, token by token.
+
+        Describe mode adds two things:
+        * Race: the scene changed just before the question and its description is still being
+          written. The picture request is already running; if the description is ready first,
+          the picture request is cancelled and the fast text model answers from the description.
+        * Fallback: if the fast text model fails before its first word (rate limit, outage),
+          the vision model answers from the picture instead."""
+        tr = turn.trace
+        if turn.race_caption_seq is not None and self.describer is not None:
+            pic = self.llm.stream(turn.messages)
+            t_pic = asyncio.ensure_future(pic.__anext__())
+            t_cap = asyncio.ensure_future(self.describer.wait_for(turn.race_caption_seq, RACE_MAX_S))
+            t0 = now_ms()
+            try:
+                await asyncio.wait({t_pic, t_cap}, return_when=asyncio.FIRST_COMPLETED)
+            except BaseException:  # cancelled (barge-in / discarded turn)
+                for f in (t_pic, t_cap):
+                    f.cancel()
+                await asyncio.gather(t_pic, t_cap, return_exceptions=True)
+                await pic.aclose()
+                raise
+            caption = t_cap.result() if t_cap.done() and not t_pic.done() and not t_cap.cancelled() else None
+            pic_error = t_pic.done() and not t_pic.cancelled() and t_pic.exception() is not None \
+                and not isinstance(t_pic.exception(), StopAsyncIteration)
+            if pic_error and not t_cap.done():  # the picture request failed: the description may still save the turn
+                caption = await t_cap
+                if caption is None:
+                    raise t_pic.exception()
+            if caption is not None:  # the description won: answer from text
+                t_pic.cancel()
+                await asyncio.gather(t_pic, return_exceptions=True)
+                await pic.aclose()
+                captions = self.describer.captions_for(turn.frames) or [caption]
+                turn.fallback_messages = turn.messages
+                turn.messages = self._build_messages(turn.user_text, [], captions, turn.history_snapshot)
+                turn.llm = self.answer_llm or self.llm
+                tr.update(vision_path="description (ready during the question)", image_tokens_sent=0,
+                          description_wait_ms=round(now_ms() - t0, 1), description_ms=round(caption.describe_ms, 1),
+                          description_age_ms=round(now_ms() - caption.t_ready, 1), t_llm_request=now_ms())
+                self._publish_trace(turn)
+            else:  # the picture answers: keep the request that is already running
+                t_cap.cancel()
+                await asyncio.gather(t_cap, return_exceptions=True)
+                tr["vision_path"] = "images (description not ready)"
+                try:
+                    first = await t_pic
+                except StopAsyncIteration:
+                    return
+                yield first
+                async for delta in pic:
+                    yield delta
+                return
+
+        llm = turn.llm or self.llm
+        got_any = False
+        try:
+            async for delta in llm.stream(turn.messages):
+                got_any = True
+                yield delta
+        except Exception as e:
+            if got_any or llm is self.llm or not turn.fallback_messages:
+                raise
+            log.warning("fast answer model failed (%s): answering from the picture instead", e)
+            tr.update(answer_fallback=f"{type(e).__name__}: {e}"[:200], vision_path="images (fast model failed)",
+                      t_llm_request=now_ms())
+            turn.llm = self.llm
+            async for delta in self.llm.stream(turn.fallback_messages):
+                yield delta
 
     def _chunk_ready(self, turn: Turn, chunk: str) -> None:
         if "t_first_chunk" not in turn.trace:
@@ -559,9 +643,9 @@ class Orchestrator:
         self.bus.publish(TurnTraceUpdate(turn_id=turn.id, data=dict(turn.trace)))
 
     # =============================================================== prompting
-    def _build_messages(self, user_text: str, frames: list[Keyframe], captions=None) -> list[dict]:
+    def _build_messages(self, user_text: str, frames: list[Keyframe], captions=None, history=None) -> list[dict]:
         msgs: list[dict] = [{"role": "system", "content": self.s.system_prompt}]
-        msgs += self.history[-2 * self.s.history_turns :]
+        msgs += self.history[-2 * self.s.history_turns :] if history is None else history
         if captions:
             now = now_ms()
             lines = [f"[Live camera, described {(now - c.kf_t) / 1000:.1f}s ago{' (current view)' if i == len(captions) - 1 else ''}: {c.text}]"
