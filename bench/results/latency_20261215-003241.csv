@@ -1,0 +1,13 @@
+asr_finalize_ms,bot_text,case,client_first_sound_ms,client_ttfab_ms,correct,first_chunk_ms,first_sound_server_ms,frames,frames_in_window,llm_retries,llm_ttft_ms,mode,real_speech,speculative,speculative_head_start_ms,ttfab_after_endpoint_ms,ttfab_server_ms,tts_ttfb_ms,turn_id,user_text,vad_endpoint_ms,vad_pause_ms,vision,vision_path
+0.0,Red.,color,260.1,260.1,True,4.8,259.9,1,14,0,73.6,audio,True,True,239.1,0.8,259.9,132.7,1,What color is the shake you can see?,259.0,179.6,description,description
+0.0,Rectangles.,shape,563.3,563.3,False,6.8,563.1,1,21,0,278.0,audio,True,True,718.8,0.9,563.1,131.8,2,What shape is on the screen?,562.2,322.5,description,description
+0.0,Seven.,digit,264.8,264.8,True,4.4,263.8,1,22,0,71.7,audio,True,True,138.4,76.2,263.8,138.2,4,What number am I showing you?,187.5,169.3,description,description
+0.0,HELLO.,word,220.7,220.7,True,6.5,220.5,1,21,0,75.8,audio,True,True,49.3,160.6,220.5,127.2,5,What word is written here?,59.8,49.2,description,description
+0.0,Three.,count,364.4,364.4,True,4.3,362.6,1,22,0,78.8,audio,True,True,320.6,0.7,362.6,135.9,6,How many circles can you see?,361.9,201.1,description,description
+0.0,"A yellow star in the center, with a dark grey rectangle in the top-left and a light grey rectangle in the bottom-right.",scene_change,263.9,263.9,True,15.7,263.7,2,20,0,83.4,audio,True,True,98.1,126.9,263.7,125.5,8,What do you see right now?,136.8,19.3,description,description (ready during the question)
+0.0,Red.,color,246.5,246.5,True,3.9,245.0,1,24,0,99.6,audio,True,True,167.5,57.8,245.0,120.4,9,What color is the shake you can see?,187.2,176.3,description,description
+0.0,A blue square.,shape,553.8,553.8,True,16.4,553.6,1,22,0,135.9,audio,True,True,478.1,0.8,553.6,133.9,10,What shape is on the screen?,552.8,393.8,description,description
+0.0,Seven.,digit,459.0,459.0,True,4.4,458.2,1,21,0,230.5,audio,True,True,138.6,238.3,458.2,140.6,12,What number am I showing you?,219.8,201.2,description,description
+0.0,HELLO.,word,295.4,295.4,True,7.5,295.1,1,21,0,83.1,audio,True,True,49.7,172.1,295.1,130.9,13,What word is written here?,123.0,112.7,description,description
+0.0,Three.,count,344.4,344.4,True,3.9,344.1,1,22,0,227.4,audio,True,True,320.4,39.2,344.1,128.0,14,How many circles can you see?,304.9,104.5,description,description
+0.0,"A green triangle in the center, with a dark grey rectangle in the top-left and a light grey rectangle in the bottom-right.",scene_change,680.3,680.3,False,59.7,680.1,2,20,0,640.3,audio,True,True,279.8,542.6,680.1,122.1,15,What do you see right now?,137.5,17.0,images,images (description not ready)

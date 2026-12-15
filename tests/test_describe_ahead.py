@@ -231,3 +231,162 @@ def test_description_saves_the_turn_if_the_picture_request_fails():
         await d.close()
 
     asyncio.run(main())
+
+
+def test_a_key_is_never_sent_to_a_service_it_does_not_belong_to():
+    from app.config import config_warnings
+    from app.llm import groq_settings, make_answer_llm
+
+    google_key = "AQ.google-key"
+    # no Groq key: the Google key must NOT become the Groq key
+    s = Settings(_env_file=None, vision_mode="describe", answer_provider="groq", vlm_api_key=google_key)
+    assert groq_settings(s).vlm_api_key == ""
+    assert make_answer_llm(s) is None  # the vision model answers instead
+    assert any("GROQ_API_KEY" in w for w in config_warnings(s))
+    # a Groq key put in VLM_API_KEY is still accepted for Groq
+    assert groq_settings(Settings(_env_file=None, vlm_api_key="gsk_abc")).vlm_api_key == "gsk_abc"
+    # another service's URL without its own key: don't send the vision model's key there
+    s = Settings(_env_file=None, vision_mode="describe", answer_provider="openai", vlm_api_key=google_key,
+                 answer_base_url="https://api.anthropic.com/v1/", answer_model="claude-haiku-5-5")
+    assert make_answer_llm(s) is None
+    # with a Groq key: the answer model gets a small token budget
+    ok = make_answer_llm(Settings(_env_file=None, vision_mode="describe", answer_provider="groq", groq_api_key="gsk_x"))
+    assert ok.s.vlm_api_key == "gsk_x" and ok.s.vlm_max_tokens == 120
+
+
+def test_rate_limit_retries_are_recorded_per_turn():
+    class RetryingLLM(FakeLLM):
+        async def stream(self, messages):
+            self.retries = getattr(self, "retries", 0) + 1  # like OpenAICompatLLM after a 429
+            async for d in super().stream(messages):
+                yield d
+
+    async def main():
+        bus = EventBus()
+        vision = VisualBuffer(bus, S)
+        d = SceneDescriber(S, FakeLLM("A red mug."))
+        frame = kf(3)
+        vision.keyframes.append(frame)
+        d.on_keyframe(frame)
+        await asyncio.sleep(0.05)
+        answer = RetryingLLM("It's red.")
+        o = Orchestrator(bus, FakeLLM("x"), make_tts(S), vision, S, set(), describer=d, answer_llm=answer)
+        o.handle(TextInput(text="What colour is the mug?"))
+        turn = o.active
+        await asyncio.wait_for(turn.task, 2)
+        assert turn.trace["llm_retries"] == 1
+        await d.close()
+
+    asyncio.run(main())
+
+
+def test_reply_started_early_is_restarted_when_the_scene_changes_before_it_is_confirmed():
+    from app.events import SpeechPaused, SpeechStarted, SpeechStopped, UserTranscript
+
+    async def main():
+        bus = EventBus()
+        vision = VisualBuffer(bus, S)
+        vision.keyframes.append(kf(1))  # green triangle
+        llm = FakeLLM("A green triangle.", delay_ms=30)
+        o = Orchestrator(bus, llm, make_tts(S), vision, S, set())
+        t = now_ms()
+        o.handle(SpeechStarted(utt_id=1, onset_seq=0, onset_t=t, barge_in_mode=False))
+        o.handle(SpeechPaused(utt_id=1, pause_idx=1, last_voiced_seq=40, last_voiced_t=t))
+        o.handle(UserTranscript(utt_id=1, pause_idx=1, text="What do you see right now?", asr_ms=0.0))
+        old = o.active
+        assert old is not None and not old.committed and old.frames[-1].seq == 1
+        # the scene changes (yellow star) while the user is still finishing the sentence
+        vision.keyframes.append(kf(2))
+        o._on_keyframe(vision.keyframes[-1])
+        await asyncio.sleep(0)  # the restart is scheduled with call_soon
+        new = o.active
+        assert new is not old and old.trace["discarded"] == "scene-changed"
+        assert new.frames[-1].seq == 2 and new.user_text == old.user_text and new.trace["restarted_for_new_view"]
+        o.handle(SpeechStopped(utt_id=1, last_voiced_seq=40, last_voiced_t=t))
+        assert new.committed  # the restarted reply is the one that gets spoken
+
+    asyncio.run(main())
+
+
+def test_confirmed_reply_is_not_restarted_by_a_later_scene_change():
+    async def main():
+        bus = EventBus()
+        vision = VisualBuffer(bus, S)
+        vision.keyframes.append(kf(1))
+        o = Orchestrator(bus, FakeLLM("A green triangle.", delay_ms=30), make_tts(S), vision, S, set())
+        o.handle(TextInput(text="What do you see?"))  # typed: committed at once
+        turn = o.active
+        vision.keyframes.append(kf(2))
+        o._on_keyframe(vision.keyframes[-1])
+        await asyncio.sleep(0)
+        assert o.active is turn and "discarded" not in turn.trace
+
+    asyncio.run(main())
+
+
+def test_rate_limited_fast_model_fails_fast_and_is_paused():
+    from app.llm.openai_compat import LLMError
+
+    class RateLimitedLLM(FakeLLM):
+        async def stream(self, messages):
+            self.calls.append(messages)
+            raise LLMError("VLM request failed (429): rate limit", 429, retry_after=5)
+            yield ""  # pragma: no cover
+
+    async def main():
+        bus = EventBus()
+        vision = VisualBuffer(bus, S)
+        d = SceneDescriber(S, FakeLLM("A red mug on a desk."))
+        frame = kf(4)
+        vision.keyframes.append(frame)
+        d.on_keyframe(frame)
+        await asyncio.sleep(0.05)
+        fast = RateLimitedLLM("x")
+        o = Orchestrator(bus, FakeLLM("It's red."), make_tts(S), vision, S, set(), describer=d, answer_llm=fast)
+        o.handle(TextInput(text="What colour is the mug?"))
+        first = o.active
+        await asyncio.wait_for(first.task, 2)
+        assert first.full_text.strip() == "It's red." and first.trace["answer_paused_s"] == 5
+        assert o.answer_paused_until > now_ms()
+        o.handle(TextInput(text="And now?"))  # within the pause: straight to the picture, no wasted request
+        second = o.active
+        assert second.trace["vision_path"].startswith("images (fast model paused")
+        await asyncio.wait_for(second.task, 2)
+        assert len(fast.calls) == 1
+        await d.close()
+
+    asyncio.run(main())
+
+
+def test_every_picture_is_labelled_and_the_current_view_is_last():
+    async def main():
+        bus = EventBus()
+        vision = VisualBuffer(bus, S)
+        o = Orchestrator(bus, FakeLLM("x"), make_tts(S), vision, S, set())
+        msgs = o._build_messages("What do you see?", [kf(1), kf(2)])
+        parts = msgs[-1]["content"]
+        kinds = [p["type"] for p in parts]
+        assert kinds == ["text", "image_url", "text", "image_url", "text"]
+        assert parts[0]["text"].startswith("[Earlier view") and parts[2]["text"].startswith("[CURRENT VIEW")
+        assert parts[-1]["text"] == "What do you see?"
+
+    asyncio.run(main())
+
+
+def test_no_race_without_a_fast_answer_model():
+    async def main():
+        bus = EventBus()
+        vision = VisualBuffer(bus, S)
+        d = SceneDescriber(S, FakeLLM("A yellow star.", delay_ms=60))
+        frame = kf(13)
+        vision.keyframes.append(frame)
+        d.on_keyframe(frame)
+        o = Orchestrator(bus, FakeLLM("I see a star.", delay_ms=10), make_tts(S), vision, S, set(), describer=d)
+        o.handle(TextInput(text="What do you see right now?"))
+        turn = o.active
+        assert turn.race_caption_seq is None and turn.trace["vision_path"] == "images (description not ready)"
+        await asyncio.wait_for(turn.task, 2)
+        assert turn.full_text.strip() == "I see a star."
+        await d.close()
+
+    asyncio.run(main())

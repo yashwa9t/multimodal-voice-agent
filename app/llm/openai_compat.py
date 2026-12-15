@@ -35,7 +35,17 @@ except ImportError:  # pragma: no cover
 
 
 class LLMError(RuntimeError):
-    pass
+    def __init__(self, msg: str, status: int | None = None, retry_after: float | None = None):
+        super().__init__(msg)
+        self.status = status  # HTTP status (429 = rate limited)
+        self.retry_after = retry_after  # seconds, from the Retry-After header
+
+
+def _retry_after(r) -> float | None:
+    try:
+        return float(r.headers.get("retry-after", ""))
+    except ValueError:
+        return None
 
 
 async def strip_think(chunks: AsyncIterator[str]) -> AsyncIterator[str]:
@@ -82,6 +92,8 @@ class OpenAICompatLLM(LLMClient):
             raise ValueError("VLM_PROVIDER=openai needs VLM_API_KEY")
         self.s = s
         self.base = s.vlm_base_url.rstrip("/")
+        self.retries = 0  # requests retried after 429/503 (rate limit / overloaded); recorded per turn
+        self.max_retries = RETRIES  # the fast answer model uses 0: failing fast lets the vision model answer
         # Most providers want "Authorization: Bearer <key>"; Google's newer "AQ." keys may
         # need "x-goog-api-key" instead (VLM_AUTH_HEADER=x-goog-api-key).
         if s.vlm_auth_header.lower() == "x-goog-api-key":
@@ -114,26 +126,29 @@ class OpenAICompatLLM(LLMClient):
         refused = _REFUSED.setdefault((self.base, self.s.vlm_model), set())
         for f in refused:
             body.pop(f, None)
-        for attempt in range(RETRIES + 1):
+        rate_tries = 0
+        while True:  # ends: every 400-retry removes a field; rate-limit retries are capped by max_retries
             async with self.client.stream("POST", f"{self.base}/chat/completions", json=body) as r:
-                if r.status_code == 400 and attempt < RETRIES:
+                if r.status_code == 400:
                     detail = (await r.aread()).decode("utf-8", "replace")
                     bad = [f for f in OPTIONAL_FIELDS if f in body and f in detail]
                     if not bad:
-                        raise LLMError(f"VLM request failed (400): {detail[:600]}")
+                        raise LLMError(f"VLM request failed (400): {detail[:600]}", 400)
                     log.warning("model %s refuses %s: sending again without it", self.s.vlm_model, ", ".join(bad))
                     for f in bad:
                         body.pop(f)
                         refused.add(f)
                     continue
-                if r.status_code in RETRY_STATUS and attempt < RETRIES:
+                if r.status_code in RETRY_STATUS and rate_tries < self.max_retries:
                     await r.aread()  # rate-limited / overloaded: short back-off, then one more try
+                    rate_tries += 1
+                    self.retries += 1
                     log.warning("VLM returned %s, retrying", r.status_code)
-                    await asyncio.sleep(RETRY_BACKOFF_S * (attempt + 1))
+                    await asyncio.sleep(RETRY_BACKOFF_S * rate_tries)
                     continue
                 if r.status_code >= 400:
                     detail = (await r.aread()).decode("utf-8", "replace")[:600]
-                    raise LLMError(f"VLM request failed ({r.status_code}): {detail}")
+                    raise LLMError(f"VLM request failed ({r.status_code}): {detail}", r.status_code, _retry_after(r))
                 async for delta in strip_think(self._deltas(r)):
                     yield delta
                 return

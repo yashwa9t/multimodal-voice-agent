@@ -18,7 +18,7 @@ DEFAULT_SYSTEM_PROMPT = (
     "follow-up questions, words like it, that or the one refer to what was just discussed, and you may "
     "use the earlier conversation to answer questions about what was shown before. The question comes "
     "from speech recognition and may contain a misheard word: if a word makes no sense for the scene, "
-    "answer for the closest-sounding word that does (shake may mean shape). Don't describe the scene "
+    "answer for the closest-sounding word that does (for example, read may mean red). Don't describe the scene "
     "unless asked."
 )
 
@@ -134,6 +134,7 @@ class Settings(BaseSettings):
     answer_base_url: str = ""  # e.g. https://api.anthropic.com/v1/
     answer_api_key: str = ""
     answer_reasoning_effort: str = ""  # "" = don't send the field
+    answer_max_tokens: int = 120  # spoken answers are under ~35 words
     # describe mode: when the scene changed right before the question, start the picture request and
     # let the description answer instead if it is ready first (app/orchestrator.py _answer_deltas)
     describe_race: bool = True
@@ -171,6 +172,11 @@ def config_warnings(s: Settings) -> list[str]:
         w.append(f"VISION_MODE={s.vision_mode!r} is not 'images' or 'describe'; using images.")
     if s.answer_provider and s.vision_mode != "describe":
         w.append("ANSWER_PROVIDER only applies with VISION_MODE=describe.")
+    if s.answer_provider and s.vision_mode == "describe":
+        from .llm import answer_key_problem
+
+        if problem := answer_key_problem(s):
+            w.append(f"{problem}; the vision model answers instead.")
     if s.flux_commit_on_eager and s.turn_detector != "flux":
         w.append("FLUX_COMMIT_ON_EAGER only applies with TURN_DETECTOR=flux.")
     if s.turn_detector == "flux" and not s.deepgram_api_key:

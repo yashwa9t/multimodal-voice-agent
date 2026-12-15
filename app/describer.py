@@ -30,7 +30,8 @@ log = logging.getLogger("describer")
 
 DESCRIBE_PROMPT = (
     "You are the eyes of a voice assistant. Describe the camera image as plain facts in at most "
-    "70 words: every object or person, their colours, shapes and positions (left, right, top, "
+    "70 words. Start with the main subject (the largest or most central thing), then every other "
+    "object or person: their colours, shapes and positions (left, right, top, "
     "bottom, centre; left and right as seen in the image), how many of each, and any text, "
     "letters, numbers or digits exactly as written. No opinions, no guesses, no preamble."
 )

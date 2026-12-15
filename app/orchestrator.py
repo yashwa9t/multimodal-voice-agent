@@ -61,6 +61,7 @@ def _norm(text: str) -> str:
 
 
 RACE_MAX_S = 3.0  # describe mode: longest wait for a description that is being written
+ANSWER_PAUSE_S = 20.0  # after a rate limit, the fast model is skipped this long (or as long as Retry-After says)
 PLAYBACK_MARGIN_MS = 350.0  # network + client buffering slack when estimating "bot still audible"
 
 
@@ -140,6 +141,9 @@ class Orchestrator:
         self.cur_utt: int | None = None  # utterance currently being spoken (for interim speculation)
         self.speaking_until = 0.0
         self.bot_speaking = False
+        self.answer_paused_until = 0.0  # fast answer model rate-limited: answer from the picture until then
+        # a new view while a reply is still being prepared makes that reply stale (see _on_keyframe)
+        self.vision.listeners.append(self._on_keyframe)
 
     # ================================================================ loop
     async def run(self) -> None:
@@ -274,6 +278,33 @@ class Orchestrator:
             self._publish_trace(turn)
 
     # ======================================================= turn lifecycle
+    def _on_keyframe(self, kf: Keyframe) -> None:
+        """Called for every new keyframe. A reply that was started early (from the live transcript
+        or a pause) but isn't confirmed yet was built from the *previous* view; if the scene has
+        changed since, it must not be spoken. It is restarted with the new view. Scheduled with
+        call_soon so the describer (another listener) has started on the new keyframe first."""
+        a = self.active
+        if a is not None and not a.committed and a.frames and kf.seq > a.frames[-1].seq:
+            asyncio.get_running_loop().call_soon(self._restart_for_new_view, a, kf.seq)
+
+    def _restart_for_new_view(self, old: Turn, kf_seq: int) -> None:
+        if self.active is not old or old.committed or not old.frames or old.frames[-1].seq >= kf_seq:
+            return
+        p = self.pending
+        if p is None or p.utt_id != old.utt_id or p.pause_idx != old.pause_idx:
+            # started from the live transcript: same placeholder as _on_interim
+            p = Pending(old.utt_id if old.utt_id is not None else (self.cur_utt or 0), -1, old.speech_end_seq,
+                        old.trace.get("t_last_voiced") or now_ms(), old.trace.get("t_pause") or now_ms())
+        self._discard(old, "scene-changed")
+        new = self._start_turn(old.user_text, p, t_transcript=old.trace.get("t_transcript") or now_ms(),
+                               asr_ms=old.trace.get("asr_call_ms") or 0.0)
+        new.provisional = old.provisional
+        new.trace["restarted_for_new_view"] = True
+        if old.trace.get("interim_start"):
+            new.trace["interim_start"] = True
+        if p.stopped:  # end of turn already confirmed while the old reply waited
+            self._commit(new, p.t_stop or now_ms())
+
     def _start_turn(self, text: str, p: Pending | None, t_transcript: float, asr_ms: float) -> Turn:
         if self.active is not None and not self.active.committed:
             self._discard(self.active, "superseded")
@@ -292,7 +323,8 @@ class Orchestrator:
         turn.frames = frames
         # messages are built now, before _commit() adds this question to the history
         turn.history_snapshot = list(self.history[-2 * self.s.history_turns :])
-        captions = self.describer.captions_for(frames) if self.describer is not None else None
+        fast_paused = self.answer_llm is not None and now_ms() < self.answer_paused_until
+        captions = self.describer.captions_for(frames) if self.describer is not None and not fast_paused else None
         if captions:
             # describe-ahead: the current view was already put into words; answer from text
             turn.messages = self._build_messages(text, [], captions, turn.history_snapshot)
@@ -304,8 +336,13 @@ class Orchestrator:
                           "description_ms": round(captions[-1].describe_ms, 1)}
         else:
             turn.messages = self._build_messages(text, frames, history=turn.history_snapshot)
-            if self.describer is not None:
-                if frames and self.s.describe_race and self.describer.describing(frames[-1].seq):
+            if fast_paused:
+                frame_info = {**frame_info, "vision_path": "images (fast model paused after a rate limit)"}
+            elif self.describer is not None:
+                # race only with a fast answer model: without one, the description would go to the same
+                # vision model as a new request, which isn't faster than the picture request already running
+                if (frames and self.s.describe_race and self.answer_llm is not None
+                        and self.describer.describing(frames[-1].seq)):
                     # the scene just changed and its description is being written: the picture request
                     # starts now, and the description answers instead if it is ready first
                     turn.race_caption_seq = frames[-1].seq
@@ -410,6 +447,18 @@ class Orchestrator:
         * Fallback: if the fast text model fails before its first word (rate limit, outage),
           the vision model answers from the picture instead."""
         tr = turn.trace
+        clients = [c for c in (self.llm, self.answer_llm) if c is not None]
+        before = [getattr(c, "retries", 0) for c in clients]
+        try:
+            async for delta in self._answer_deltas_inner(turn):
+                yield delta
+        finally:
+            retried = sum(getattr(c, "retries", 0) - b for c, b in zip(clients, before))
+            if retried:  # rate-limited (429) or overloaded (503) and retried: adds 0.4-1.2 s
+                tr["llm_retries"] = retried
+
+    async def _answer_deltas_inner(self, turn: Turn) -> AsyncIterator[str]:
+        tr = turn.trace
         if turn.race_caption_seq is not None and self.describer is not None:
             pic = self.llm.stream(turn.messages)
             t_pic = asyncio.ensure_future(pic.__anext__())
@@ -465,7 +514,12 @@ class Orchestrator:
             if got_any or llm is self.llm or not turn.fallback_messages:
                 raise
             log.warning("fast answer model failed (%s): answering from the picture instead", e)
-            tr.update(answer_fallback=f"{type(e).__name__}: {e}"[:200], vision_path="images (fast model failed)",
+            status = getattr(e, "status", None)
+            if status in (429, 503):  # rate limited / overloaded: skip it for a while instead of failing every turn
+                pause = getattr(e, "retry_after", None) or ANSWER_PAUSE_S
+                self.answer_paused_until = now_ms() + 1000 * min(pause, 120.0)
+                tr["answer_paused_s"] = round(min(pause, 120.0), 1)
+            tr.update(answer_fallback=f"{type(e).__name__}: {e}"[:400], vision_path="images (fast model failed)",
                       t_llm_request=now_ms())
             turn.llm = self.llm
             async for delta in self.llm.stream(turn.fallback_messages):
@@ -655,14 +709,14 @@ class Orchestrator:
         content: list[dict] = []
         if frames:
             now = now_ms()
-            ages = ", ".join(f"{(now - f.t) / 1000:.1f}s ago" for f in frames)
-            content.append(
-                {
-                    "type": "text",
-                    "text": f"[Live camera: {len(frames)} frame(s), oldest to newest, captured {ages}. The last one is the current view.]",
-                }
-            )
-            for f in frames:
+            # Each picture gets its own label right before it. With one label for all of them, a model
+            # once described the older of two pictures after the scene had changed.
+            for i, f in enumerate(frames):
+                age = (now - f.t) / 1000
+                current = i == len(frames) - 1
+                label = (f"[CURRENT VIEW, live camera, {age:.1f}s ago. Answer about this picture:]" if current
+                         else f"[Earlier view, {age:.1f}s ago, for context only:]")
+                content.append({"type": "text", "text": label})
                 image_url: dict[str, Any] = {"url": f"data:image/jpeg;base64,{f.b64}"}
                 if self.s.vlm_image_detail:
                     image_url["detail"] = self.s.vlm_image_detail

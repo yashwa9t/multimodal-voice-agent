@@ -32,7 +32,7 @@ def main() -> None:
         print(f"{r.get('turn_id', '?'):>4}  {str(r.get('discarded') or '-')[:22]:22s} {path_:38s} "
               f"{ms(r, 't_audio_sent', 't_last_voiced'):>6} {ms(r, 't_llm_first_token', 't_llm_request'):>6} "
               f"{ms(r, 't_tts_first_audio', 't_first_chunk'):>6} {ms(r, 't_first_chunk', 't_last_voiced'):>14}  "
-              f"{(r.get('first_chunk_text') or '')[:40]!r}")
+              f"{(r.get('first_chunk_text') or '')[:40]!r}" + (f"  [retried x{r['llm_retries']}]" if r.get("llm_retries") else ""))
     print("\nanswer = end of speech -> first answer audio sent (ms); model = model's first word; speech = text-to-speech "
           "first audio; reply ready at = first phrase ready, relative to the end of speech (negative = before the user "
           "finished).")

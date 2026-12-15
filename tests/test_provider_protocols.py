@@ -313,6 +313,27 @@ def test_refused_optional_field_is_dropped_and_remembered():
     asyncio.run(main())
 
 
+def test_fail_fast_client_still_drops_refused_fields_and_raises_429_at_once():
+    async def main():
+        async with fake_http() as base:
+            msgs = [{"role": "user", "content": "hi"}]
+            llm = OpenAICompatLLM(SETTINGS.model_copy(update={"vlm_base_url": f"{base}/v1/", "vlm_model": "no-temp-model-2"}))
+            llm.max_retries = 0
+            seen["no_temp_calls"] = 0
+            llm.s = llm.s.model_copy(update={"vlm_model": "no-temp-model"})
+            assert "".join([t async for t in llm.stream(msgs)]) == "The shape is red."  # 400 -> drop field -> ok
+            seen["busy_calls"] = 0
+            llm.s = llm.s.model_copy(update={"vlm_model": "busy-model"})
+            try:
+                _ = [t async for t in llm.stream(msgs)]
+                raise AssertionError("expected LLMError")
+            except LLMError as e:
+                assert e.status == 429 and seen["busy_calls"] == 1 and llm.retries == 0  # no waiting, no retry
+            await llm.close()
+
+    asyncio.run(main())
+
+
 def test_groq_settings_and_think_filter():
     from app.config import Settings
     from app.llm import groq_settings

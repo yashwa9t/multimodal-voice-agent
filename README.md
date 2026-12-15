@@ -41,7 +41,12 @@ webcam + mic ──WebSocket──► VAD ─► streaming ASR ─┐
 | Low-res images | `VLM_MEDIA_RESOLUTION=low`, `VISION_MAX_FRAMES_PER_TURN=2` | 280 instead of 1,120 tokens per picture on Gemini 3 → faster first token |
 | Smart turn detection | `TURN_DETECTOR=flux` | Deepgram Flux ends turns by understanding words, not just silence; local VAD keeps timing + instant barge-in |
 | Describe ahead | `VISION_MODE=describe` | each new keyframe is described in the background (~60 words); questions carry that text instead of pictures, so the image work happens before the user finishes talking. Falls back to images if the current view isn't described yet |
-| Fast answer model | `ANSWER_PROVIDER=groq`, `ANSWER_MODEL=qwen/qwen3.8-27b` | with describe ahead, a fast *text* model answers from the description |
+| Fast answer model | `ANSWER_PROVIDER=groq`, `ANSWER_MODEL=qwen/qwen3.8-27b` | with describe ahead, a fast *text* model answers from the description (~80 ms to its first word on Groq, thinking off). Start everything at once: `bash scripts/run_fast.sh` |
+| Scene changed just before the question | `DESCRIBE_RACE=true` | the picture request starts at once; if the description being written is ready first, the fast model answers from it instead |
+| Reply restarted on a new view | always on | a reply started early (before the end of the question) is thrown away and restarted if the camera view changes before the turn is confirmed, so a stale view is never described |
+| Fail fast on rate limits | always on | if the fast model is rate-limited (HTTP 429) or down, the vision model answers from the picture at once (no retry wait) and the fast model is skipped for ~20 s; results mark these turns. Free Groq tier: 10 requests/min, 100/day (`python -m scripts.check_limits`) |
+| Two warm speech connections | always on | a reply that was thrown away can no longer delay the next one on the same connection (measured: speech output was ~350 ms in about half the turns, now ~130 ms in all) |
+| Auto-exposure | `VISION_AUTO_EXPOSURE=true` | dark keyframes are brightened (same gain on R, G, B, so colours keep their hue) before any model sees them |
 | Faster vision model | `VLM_PROVIDER=groq` + `GROQ_API_KEY` | Groq-hosted vision model with reasoning off; compare with `python -m scripts.check_providers --groq` |
 | Think while listening | `SPECULATE_ON_INTERIM=true` | starts the reply from the *live* transcript as soon as it reads like a finished sentence; spoken only if the final transcript matches |
 | Speak at early end-of-turn | `FLUX_COMMIT_ON_EAGER=true` | with Flux, starts speaking at EagerEndOfTurn (~0.25 s earlier); if you keep talking, the reply is interrupted like a barge-in |

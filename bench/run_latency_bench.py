@@ -49,6 +49,16 @@ def load_image(name: str) -> bytes:
     return (DATA / name).read_bytes()
 
 
+def retry_tag(row: dict) -> str:
+    n = row.get("llm_retries") or 0
+    tags = [f"retried x{n}"] if n else []
+    if row.get("answer_fallback"):
+        tags.append("fast model unavailable")
+    if row.get("restarted_for_new_view"):
+        tags.append("restarted: scene changed")
+    return "".join(f" [{x}]" for x in tags)
+
+
 async def show_images(client: BenchClient, images: list, t0: float) -> None:
     """Switch the simulated webcam between images at the given offsets (seconds)."""
     for name, at in images:
@@ -112,6 +122,9 @@ async def run_turn(client: BenchClient, case: dict, text_mode: bool, timeout: fl
         last = m[-1]
         for k in ["ttfab_server_ms", "first_sound_server_ms", "ttfab_after_endpoint_ms", "vad_endpoint_ms", "speculative_head_start_ms", "frames_in_window"] + STAGES:
             row[k] = last.get(k)
+        row["llm_retries"] = last.get("llm_retries") or 0  # model requests retried after a rate limit (429) / overload
+        row["answer_fallback"] = bool(last.get("answer_fallback"))  # fast model failed: the vision model answered
+        row["restarted_for_new_view"] = bool(last.get("restarted_for_new_view"))  # scene changed before confirmation
         if last.get("vision_path"):  # final path (a turn can switch to the description after it started)
             row["vision_path"] = last["vision_path"]
             row["vision"] = "description" if last["vision_path"].startswith("description") else "images"
@@ -192,6 +205,16 @@ def write_report(rows: list[dict], barge: list[dict], health: dict, tag: str, ca
 
     lines = [f"# Latency benchmark ({tag})", "", f"Providers: `{json.dumps(health.get('providers'))}`", ""]
     lines += [f"Runs: {len(rows)} ({len(rows) - len(ok)} failed). Visual-verbal accuracy: **{total_correct}/{len(ok)}**", ""]
+    retried = [r for r in ok if r.get("llm_retries")]
+    lines += [f"Model requests retried after a rate limit / overload (429/503): {len(retried)} of {len(ok)} questions"
+              + (f" ({', '.join(str(r['case']) for r in retried)})" if retried else ""), ""]
+    fell_back = [r for r in ok if r.get("answer_fallback")]
+    if fell_back:
+        lines += [f"Fast answer model unavailable (rate limit / error), so the vision model answered from the picture: "
+                  f"{len(fell_back)} of {len(ok)} questions", ""]
+    restarted = [r for r in ok if r.get("restarted_for_new_view")]
+    if restarted:
+        lines += [f"Replies restarted because the scene changed before the end of the question: {len(restarted)}", ""]
     paths = collections.Counter(r.get("vision", "images") for r in ok)
     if paths.get("description"):
         lines += [f"Answered from: {', '.join(f'{k} {v}' for k, v in paths.items())} "
@@ -268,7 +291,7 @@ async def main() -> None:
                 await asyncio.sleep(args.gap)
             print(
                 f"[{i + 1}/{args.runs}] {case['id']:<13} client={row.get('client_ttfab_ms')}ms server={row.get('ttfab_server_ms')}ms "
-                f"llm={row.get('llm_ttft_ms')} tts={row.get('tts_ttfb_ms')} correct={row.get('correct')} {'[desc]' if row.get('vision') == 'description' else ''}{row.get('error', '')}"
+                f"llm={row.get('llm_ttft_ms')} tts={row.get('tts_ttfb_ms')} correct={row.get('correct')} {'[desc]' if row.get('vision') == 'description' else ''}{retry_tag(row)}{row.get('error', '')}"
             )
         if args.barge_in:
             ipcm, _ = load_audio("interrupt")

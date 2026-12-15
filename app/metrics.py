@@ -212,6 +212,9 @@ class MetricsRecorder:
                     "frames_sent": r.get("frames_sent"),
                     "frames_in_window": r.get("frames_in_window"),
                     "vision_path": r.get("vision_path"),
+                    "llm_retries": r.get("llm_retries", 0),
+                    "answer_fallback": bool(r.get("answer_fallback")),
+                    "restarted_for_new_view": bool(r.get("restarted_for_new_view")),
                     **derive(r),
                     **timeline(r),
                 }

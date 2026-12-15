@@ -64,6 +64,7 @@ class GeminiNativeLLM(LLMClient):
             raise ValueError("VLM_PROVIDER=gemini needs VLM_API_KEY")
         self.s = s
         self.base = s.gemini_native_base_url.rstrip("/")
+        self.retries = 0  # requests retried after 429/503; recorded per turn
         self.client = httpx.AsyncClient(
             http2=HTTP2,
             timeout=httpx.Timeout(30.0, connect=10.0),
@@ -98,6 +99,7 @@ class GeminiNativeLLM(LLMClient):
             async with self.client.stream("POST", self.url(), json=body) as r:
                 if r.status_code in RETRY_STATUS and attempt < RETRIES:
                     await r.aread()  # rate-limited / overloaded: short back-off, then one more try
+                    self.retries += 1
                     log.warning("Gemini returned %s, retrying", r.status_code)
                     await asyncio.sleep(RETRY_BACKOFF_S * (attempt + 1))
                     continue
