@@ -17,7 +17,7 @@ webcam + mic ──WebSocket──► VAD ─► streaming ASR ─┐
 | Downsample video, keep the important frames, protect the context window | Two-stage filter: browser drops unchanged frames; server keeps a frame only on a real scene change (noise-robust dHash + exposure-normalised local colour grid), at most 2 keyframes per request at low media resolution | `app/vision.py`, `bench/eval_frame_filter.py` |
 | Conversational context across turns | Rolling text history (images are not re-sent); interrupted replies are truncated to what the user actually heard | `app/orchestrator.py` |
 | Stream audio chunk-by-chunk | VLM tokens → speakable chunks (first chunk cut at the first clause) → streaming TTS → PCM chunks → AudioWorklet playback | `app/chunker.py`, `app/tts/`, `web/playback-worklet.js` |
-| TTFAB < 500 ms | Speculative generation during the end-of-turn wait, warm keep-alive connections, aggressive first chunk, no image work on the hot path | see [Latency design](#latency-design) |
+| TTFAB < 500 ms | The picture is understood while the user is still talking (each new keyframe is described in the background), so a fast text model answers when the question ends; speculative start from the live transcript, warm connections, first phrase streamed to TTS at once | `bash scripts/run_fast.sh`; see [Latency design](#latency-design) |
 | Barge-in: cancel generation + playback within 150 ms | VAD keeps listening while the bot talks → cancel the LLM/TTS asyncio tasks, drop queued audio, flush the client's worklet queue | `app/orchestrator.py`, `web/playback-worklet.js` |
 | Clean async / event-driven design | Every component is an independent asyncio task that only talks through a typed event bus | `app/bus.py`, `app/events.py`, `app/session.py` |
 | Profiling + reproducible benchmarks | Per-turn timestamps from server *and* browser clocks → JSONL, live waterfall in the UI, scripted benchmark client, unit + end-to-end tests, Docker | `app/metrics.py`, `bench/`, `tests/` |
@@ -28,10 +28,10 @@ webcam + mic ──WebSocket──► VAD ─► streaming ASR ─┐
 |---|---|---|
 | Phase 1: transport robustness + VAD precision (15) | Silero: 8/8 questions found at every noise level down to 5 dB SNR, 0 cut-offs at 200 ms thinking pauses, 0 false barge-ins/min (energy baseline: 0/8 at 10 dB, 15.7 false barge-ins/min). Client reconnects automatically; malformed/oversized/out-of-order input is rejected without dropping the session | `bench/results/vad_eval.md` (`python -m bench.eval_vad`), `tests/test_transport_robustness.py` |
 | Phase 2: frame filtering, compute vs. information (15) | 8 of 450 frames sent (98% fewer), all 6 scene changes caught, max delay 0.2 s; 2 × 280 tokens per question instead of 1,120 per frame | `bench/results/frame_filter.md` (`python -m bench.eval_frame_filter`) |
-| Phase 3: pipelined TTFAB over many runs + visual-verbal accuracy (25) | p50 time to first answer audio: **2681 ms → 930 ms** (laptop baseline → US server with all fixes), 11/12 correct; first sound (acknowledgment) 109 ms, reported separately | `bench/results/ablation_*.md` (`python -m bench.run_ablation --runs 12`) |
-| Phase 4: barge-in cancellation time (15) | detect → generation + playback cancelled: 0–1 ms server, 1–2 ms browser (real browser run); speech onset → stopped ≈ 100 ms | browser latency panel, `python -m bench.run_latency_bench --barge-in 10` |
+| Phase 3: pipelined TTFAB over many runs + visual-verbal accuracy (25) | Final code (US server, describe ahead + Groq answers): p50 / p95 **267 / 493 ms** on 12 simple questions and **210 / 685 ms** on 16 harder ones; 27 of 28 under 500 ms (the other one was rate-limited: 1.6 s); **28/28 correct**. Picture-to-Gemini design: 941 ms; laptop baseline: 2681 ms | `bench/results/easy_submitted.txt`, `hard_submitted.txt`, `ablation_*.md`; `docs/REPORT.pdf` §5 |
+| Phase 4: barge-in cancellation time (15) | detection → generation and speech cancelled: 1.2 ms mean (max 1.6) in the final code; detection 96 ms after speech onset; client told to stop 130 ms after onset; 1–2 ms to silence in a real browser | `bench/results/easy_submitted.txt`, `python -m bench.run_latency_bench --barge-in 4` |
 | Architecture: async, event-driven, decoupled (15) | every component is an independent asyncio task talking only through a typed event bus; providers swappable by config | `app/bus.py`, `app/events.py`, `app/session.py`, `docs/ARCHITECTURE.md` |
-| Code quality, docs, reproducibility (15) | 36+ automated tests; GitHub CI runs the tests, both evaluations, and builds + starts the Docker image and benchmarks it end to end on every push; offline mock mode needs no keys | `.github/workflows/ci.yml`, `tests/`, `Dockerfile`, `docs/` |
+| Code quality, docs, reproducibility (15) | 67 automated tests; GitHub CI runs the tests, both evaluations, and builds + starts the Docker image and benchmarks it end to end on every push; offline mock mode needs no keys; per-question report of the path taken (`scripts/turn_report.py`) | `.github/workflows/ci.yml`, `tests/`, `Dockerfile`, `docs/` |
 
 ### Latency features (each can be switched on/off and measured)
 
@@ -179,17 +179,22 @@ lighting, and per turn the model gets ≤ 2 images instead of ~20 frames. With `
 2 × 280 = 560 image tokens instead of 20 × 1,120 = 22,400 at Gemini 3's default resolution.
 Feature extraction costs 0.3 ms per frame.
 
-**Phase 3/4: latency.** *Fill in with your own run:* `python -m bench.run_latency_bench --runs 30 --barge-in 10`
+**Phase 3/4: latency and accuracy of the final code** (US GitHub Codespaces machine, test client on the same
+machine, so the user's own network is not included; `bash scripts/run_fast.sh`, then
+`python -m bench.run_latency_bench --runs 12 --gap 8 --barge-in 4` and `--hard --runs 16 --gap 8`):
 
-| metric | p50 | p95 |
+| metric | simple set (12) | harder set (16) |
 |---|---|---|
-| TTFAB, client clock (user stops → first audio byte at the client) | _ | _ |
-| TTFAB, server (last voiced frame → first audio byte sent) | _ | _ |
-| VLM time to first token | _ | _ |
-| TTS time to first audio | _ | _ |
-| Barge-in: detection → generation cancelled | _ | _ |
-| Barge-in: detection → client playback stopped (incl. RTT) | _ | _ |
-| Visual-verbal accuracy | _/_ | |
+| TTFAB, client clock (last voiced frame → first answer audio byte), p50 / p95 | **267 / 493 ms** | **210 / 685 ms** |
+| questions under 500 ms | 12/12 | 15/16 (one rate-limited by Groq's free tier: 1.6 s) |
+| answered from the background description | 12/12 | 15/16 |
+| fast model's first word, p50 | 83 ms | 85 ms |
+| speech (TTS) first audio, p50 | 123 ms | 113 ms |
+| visual-verbal accuracy | 12/12 | 16/16 |
+| barge-in: detection → generation + speech cancelled | 1.2 ms mean, 1.6 ms max | |
+| barge-in: speech onset → stop message at the client | 130 ms | |
+
+How each design step changed the numbers, and the honest caveats (rate limits, location, a misheard word): `docs/REPORT.pdf`, Section 5.
 
 ---
 
