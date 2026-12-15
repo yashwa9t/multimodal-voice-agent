@@ -1,0 +1,46 @@
+[1/16] left_right    client=232.0ms server=231.7ms llm=83.2 tts=117.5 correct=True [desc]
+[2/16] small_text    client=272.9ms server=272.7ms llm=74.6 tts=123.2 correct=True [desc]
+[3/16] count_six     client=320.5ms server=320.4ms llm=82.9 tts=127.1 correct=True [desc]
+[4/16] partly_hidden client=151.4ms server=151.2ms llm=85.8 tts=124.8 correct=True [desc]
+[5/16] cluttered     client=194.8ms server=194.5ms llm=84.4 tts=118.9 correct=True [desc]
+[6/16] dim_light     client=419.2ms server=418.9ms llm=303.8 tts=126.1 correct=True [desc]
+[7/16] memory_show   client=398.4ms server=398.2ms llm=313.4 tts=117.6 correct=True [desc]
+[8/16] memory_ask    client=298.4ms server=298.1ms llm=150.2 tts=112.5 correct=True [desc]
+[9/16] left_right    client=489.5ms server=489.3ms llm=174.4 tts=129.0 correct=True [desc]
+[10/16] small_text    client=289.6ms server=289.4ms llm=93.2 tts=127.1 correct=True [desc]
+[11/16] count_six     client=247.1ms server=246.8ms llm=87.0 tts=129.2 correct=True [desc]
+[12/16] partly_hidden client=308.9ms server=308.0ms llm=235.8 tts=113.3 correct=True [desc]
+[13/16] cluttered     client=180.7ms server=180.4ms llm=102.9 tts=110.2 correct=True [desc]
+[14/16] dim_light     client=220.0ms server=219.8ms llm=89.9 tts=114.3 correct=True [desc]
+[15/16] memory_show   client=564.0ms server=563.8ms llm=449.2 tts=110.7 correct=True [desc]
+[16/16] memory_ask    client=223.5ms server=223.2ms llm=92.3 tts=116.2 correct=True [desc]
+
+# Latency benchmark (20261215-043017-hard)
+
+Providers: `{"asr": "deepgram", "vlm": "gemini", "vlm_model": "gemini-3.5-flash-lite", "tts": "deepgram", "vad": "silero", "vision_mode": "describe", "answer": "groq:qwen/qwen3.8-27b"}`
+
+Runs: 16 (0 failed). Visual-verbal accuracy: **16/16**
+
+Model requests retried after a rate limit / overload (429/503): 0 of 16 questions
+
+Answered from: description 16 (description = the describe-ahead text of the current view; images = the picture itself)
+
+| metric (ms) | n | mean | p50 | p90 | p95 | min | max |
+|---|---|---|---|---|---|---|---|
+| client_ttfab_ms | 16 | 300.7 | 281.2 | 454.4 | 508.1 | 151.4 | 564.0 |
+| client_first_sound_ms | 16 | 300.7 | 281.2 | 454.4 | 508.1 | 151.4 | 564.0 |
+| ttfab_server_ms | 16 | 300.4 | 281.0 | 454.1 | 507.9 | 151.2 | 563.8 |
+| first_sound_server_ms | 16 | 300.4 | 281.0 | 454.1 | 507.9 | 151.2 | 563.8 |
+| ttfab_after_endpoint_ms | 16 | 178.0 | 136.6 | 304.5 | 375.8 | 7.6 | 508.1 |
+| vad_endpoint_ms | 16 | 122.4 | 103.8 | 215.4 | 223.3 | 23.3 | 246.1 |
+| speculative_head_start_ms | 16 | 116.2 | 92.5 | 218.4 | 230.1 | 43.0 | 239.2 |
+| vad_pause_ms | 16 | 98.7 | 84.6 | 207.8 | 212.6 | 2.4 | 218.7 |
+| asr_finalize_ms | 16 | 0.0 | 0.0 | 0.0 | 0.0 | 0.0 | 0.0 |
+| llm_ttft_ms | 16 | 156.4 | 92.8 | 308.6 | 347.3 | 74.6 | 449.2 |
+| first_chunk_ms | 16 | 17.6 | 16.6 | 27.2 | 35.4 | 1.2 | 53.5 |
+| tts_ttfb_ms | 16 | 119.9 | 118.2 | 128.1 | 129.1 | 110.2 | 129.2 |
+
+Accuracy per case: left_right 2/2, small_text 2/2, count_six 2/2, partly_hidden 2/2, cluttered 2/2, dim_light 2/2, memory_show 2/2, memory_ask 2/2
+
+
+saved /workspaces/multimodal-voice-agent/bench/results/latency_20261215-043017-hard.{json,csv,md,png}

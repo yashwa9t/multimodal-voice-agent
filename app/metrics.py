@@ -215,6 +215,7 @@ class MetricsRecorder:
                     "llm_retries": r.get("llm_retries", 0),
                     "answer_fallback": bool(r.get("answer_fallback")),
                     "restarted_for_new_view": bool(r.get("restarted_for_new_view")),
+                    "escalated": bool(r.get("escalated")),
                     **derive(r),
                     **timeline(r),
                 }

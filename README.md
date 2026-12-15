@@ -24,14 +24,16 @@ webcam + mic ──WebSocket──► VAD ─► streaming ASR ─┐
 
 ### Evaluation criteria → evidence (where a reviewer can check each point)
 
+Short version with commands: [`docs/REVIEWER_GUIDE.md`](docs/REVIEWER_GUIDE.md).
+
 | Criterion (points) | Measured result | Evidence / how to reproduce |
 |---|---|---|
 | Phase 1: transport robustness + VAD precision (15) | Silero: 8/8 questions found at every noise level down to 5 dB SNR, 0 cut-offs at 200 ms thinking pauses, 0 false barge-ins/min (energy baseline: 0/8 at 10 dB, 15.7 false barge-ins/min). Client reconnects automatically; malformed/oversized/out-of-order input is rejected without dropping the session | `bench/results/vad_eval.md` (`python -m bench.eval_vad`), `tests/test_transport_robustness.py` |
 | Phase 2: frame filtering, compute vs. information (15) | 8 of 450 frames sent (98% fewer), all 6 scene changes caught, max delay 0.2 s; 2 × 280 tokens per question instead of 1,120 per frame | `bench/results/frame_filter.md` (`python -m bench.eval_frame_filter`) |
-| Phase 3: pipelined TTFAB over many runs + visual-verbal accuracy (25) | Final code (US server, describe ahead + Groq answers): p50 / p95 **267 / 493 ms** on 12 simple questions and **210 / 685 ms** on 16 harder ones; 27 of 28 under 500 ms (the other one was rate-limited: 1.6 s); **28/28 correct**. Picture-to-Gemini design: 941 ms; laptop baseline: 2681 ms | `bench/results/easy_submitted.txt`, `hard_submitted.txt`, `ablation_*.md`; `docs/REPORT.pdf` §5 |
-| Phase 4: barge-in cancellation time (15) | detection → generation and speech cancelled: 1.2 ms mean (max 1.6) in the final code; detection 96 ms after speech onset; client told to stop 130 ms after onset; 1–2 ms to silence in a real browser | `bench/results/easy_submitted.txt`, `python -m bench.run_latency_bench --barge-in 4` |
+| Phase 3: pipelined TTFAB over many runs + visual-verbal accuracy (25) | Final design (US server, describe ahead + Groq answers), 56 spoken questions in two runs: **p50 266 ms, p90 493 ms**, 51 of 56 under 500 ms (p95 575 ms); **52 of 56 answers correct**, the 4 misses all one speech-recognition error ("shape" heard as "shake"). Picture-to-Gemini design: 941 ms; laptop baseline: 2681 ms | `bench/results/final_run1_*.txt`, `final_run2_*.txt` (run 2 = submitted code), `ablation_*.md`; `docs/REPORT.pdf` §5 |
+| Phase 4: barge-in cancellation time (15) | detection → generation and speech cancelled: 1.2 ms mean (max 1.6) in the final code; detection 96 ms after speech onset; client told to stop 130 ms after onset; 1–2 ms to silence in a real browser | `bench/results/final_run1_easy.txt` (Barge-in table), `python -m bench.run_latency_bench --barge-in 4` |
 | Architecture: async, event-driven, decoupled (15) | every component is an independent asyncio task talking only through a typed event bus; providers swappable by config | `app/bus.py`, `app/events.py`, `app/session.py`, `docs/ARCHITECTURE.md` |
-| Code quality, docs, reproducibility (15) | 67 automated tests; GitHub CI runs the tests, both evaluations, and builds + starts the Docker image and benchmarks it end to end on every push; offline mock mode needs no keys; per-question report of the path taken (`scripts/turn_report.py`) | `.github/workflows/ci.yml`, `tests/`, `Dockerfile`, `docs/` |
+| Code quality, docs, reproducibility (15) | 70 automated tests; GitHub CI runs the tests, both evaluations, and builds + starts the Docker image and benchmarks it end to end on every push; offline mock mode needs no keys; per-question report of the path taken (`scripts/turn_report.py`) | `.github/workflows/ci.yml`, `tests/`, `Dockerfile`, `docs/` |
 
 ### Latency features (each can be switched on/off and measured)
 
@@ -43,6 +45,7 @@ webcam + mic ──WebSocket──► VAD ─► streaming ASR ─┐
 | Describe ahead | `VISION_MODE=describe` | each new keyframe is described in the background (~60 words); questions carry that text instead of pictures, so the image work happens before the user finishes talking. Falls back to images if the current view isn't described yet |
 | Fast answer model | `ANSWER_PROVIDER=groq`, `ANSWER_MODEL=qwen/qwen3.8-27b` | with describe ahead, a fast *text* model answers from the description (~80 ms to its first word on Groq, thinking off). Start everything at once: `bash scripts/run_fast.sh` |
 | Scene changed just before the question | `DESCRIBE_RACE=true` | the picture request starts at once; if the description being written is ready first, the fast model answers from it instead |
+| Look again | `DESCRIBE_ESCALATE=true` | if the description doesn't contain what the question needs, the fast model replies `LOOK` (never spoken) and the vision model answers from the picture: ~1 s instead of a wrong answer |
 | Reply restarted on a new view | always on | a reply started early (before the end of the question) is thrown away and restarted if the camera view changes before the turn is confirmed, so a stale view is never described |
 | Fail fast on rate limits | always on | if the fast model is rate-limited (HTTP 429) or down, the vision model answers from the picture at once (no retry wait) and the fast model is skipped for ~20 s; results mark these turns. Free Groq tier: 10 requests/min, 100/day (`python -m scripts.check_limits`) |
 | Two warm speech connections | always on | a reply that was thrown away can no longer delay the next one on the same connection (measured: speech output was ~350 ms in about half the turns, now ~130 ms in all) |
@@ -179,21 +182,22 @@ lighting, and per turn the model gets ≤ 2 images instead of ~20 frames. With `
 2 × 280 = 560 image tokens instead of 20 × 1,120 = 22,400 at Gemini 3's default resolution.
 Feature extraction costs 0.3 ms per frame.
 
-**Phase 3/4: latency and accuracy of the final code** (US GitHub Codespaces machine, test client on the same
+**Phase 3/4: latency and accuracy of the final design** (US GitHub Codespaces machine, test client on the same
 machine, so the user's own network is not included; `bash scripts/run_fast.sh`, then
-`python -m bench.run_latency_bench --runs 12 --gap 8 --barge-in 4` and `--hard --runs 16 --gap 8`):
+`python -m bench.run_latency_bench --runs 12 --gap 8 --barge-in 4` and `--hard --runs 16 --gap 8`).
+Two runs: run 1 = final design, run 2 = the submitted code (adds "look again", which never triggered):
 
-| metric | simple set (12) | harder set (16) |
-|---|---|---|
-| TTFAB, client clock (last voiced frame → first answer audio byte), p50 / p95 | **267 / 493 ms** | **210 / 685 ms** |
-| questions under 500 ms | 12/12 | 15/16 (one rate-limited by Groq's free tier: 1.6 s) |
-| answered from the background description | 12/12 | 15/16 |
-| fast model's first word, p50 | 83 ms | 85 ms |
-| speech (TTS) first audio, p50 | 123 ms | 113 ms |
-| visual-verbal accuracy | 12/12 | 16/16 |
-| barge-in: detection → generation + speech cancelled | 1.2 ms mean, 1.6 ms max | |
-| barge-in: speech onset → stop message at the client | 130 ms | |
+| metric | run 1 (28 questions) | run 2, submitted code (28) | both runs (56) |
+|---|---|---|---|
+| TTFAB, client clock (last voiced frame → first answer audio byte), p50 / p95 | 223 / 493 ms | 294 / 593 ms | **266 / 575 ms** (p90 493) |
+| questions under 500 ms | 27/28 | 24/28 | **51/56** |
+| answered from the background description | 27/28 | 28/28 | 55/56 |
+| fast model's first word, p50 | ~84 ms | ~90 ms | |
+| speech (TTS) first audio, p50 | ~118 ms | ~117 ms | |
+| correct (read by hand) | 26/28 clean, 28/28 by keyword | 26/28 | **52/56** |
+| barge-in: detection → generation + speech cancelled | 1.2 ms mean, 1.6 ms max (4 trials) | (code unchanged) | |
 
+All 4 wrong answers are the colour question, whose synthetic voice speech recognition hears as "shake" instead of "shape".
 How each design step changed the numbers, and the honest caveats (rate limits, location, a misheard word): `docs/REPORT.pdf`, Section 5.
 
 ---

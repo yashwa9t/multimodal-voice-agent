@@ -390,3 +390,75 @@ def test_no_race_without_a_fast_answer_model():
         await d.close()
 
     asyncio.run(main())
+
+
+def _described_scene(answer_reply: str, vision_reply: str = "It says EXIT 24.", **settings):
+    async def setup():
+        bus = EventBus()
+        s = Settings(_env_file=None, **{**S.model_dump(), **settings}) if settings else S
+        vision = VisualBuffer(bus, s)
+        d = SceneDescriber(s, FakeLLM("A white sign on a grey wall."))
+        frame = kf(21)
+        vision.keyframes.append(frame)
+        d.on_keyframe(frame)
+        await asyncio.sleep(0.05)  # described before the question
+        vision_llm, fast = FakeLLM(vision_reply), FakeLLM(answer_reply)
+        o = Orchestrator(bus, vision_llm, make_tts(s), vision, s, set(), describer=d, answer_llm=fast)
+        return o, d, vision_llm, fast
+
+    return setup
+
+
+def test_look_again_sends_the_picture_when_the_description_lacks_the_detail():
+    async def main():
+        o, d, vision_llm, fast = await _described_scene("LOOK")()
+        o.handle(TextInput(text="What is written in the small print on the sign?"))
+        turn = o.active
+        assert "reply with only the word LOOK" in fast_prompt(turn)
+        await asyncio.wait_for(turn.task, 2)
+        assert turn.trace["escalated"] and turn.trace["vision_path"] == "images (description lacked the detail)"
+        assert turn.full_text.strip() == "It says EXIT 24."  # LOOK itself is never spoken
+        assert has_image(vision_llm.calls[-1])
+        await d.close()
+
+    def fast_prompt(turn):
+        return turn.messages[-1]["content"]
+
+    asyncio.run(main())
+
+
+def test_look_followed_by_words_also_escalates_and_normal_answers_pass_through():
+    async def run(reply):
+        o, d, vision_llm, fast = await _described_scene(reply)()
+        o.handle(TextInput(text="What does the sign say?"))
+        turn = o.active
+        await asyncio.wait_for(turn.task, 2)
+        await d.close()
+        return turn, vision_llm
+
+    async def main():
+        turn, vision_llm = await run("LOOK. The description does not say.")
+        assert turn.trace.get("escalated") and turn.full_text.strip() == "It says EXIT 24."
+        for normal in ("Look at the sign: it is grey.", "Grey.", "The sign is white."):
+            turn, vision_llm = await run(normal)
+            assert not turn.trace.get("escalated") and not vision_llm.calls, normal
+            assert turn.full_text.strip() == normal  # nothing lost while the first characters were held
+
+    asyncio.run(main())
+
+
+def test_no_look_instruction_without_a_fast_model_or_when_switched_off():
+    async def main():
+        bus = EventBus()
+        vision = VisualBuffer(bus, S)
+        o = Orchestrator(bus, FakeLLM("x"), make_tts(S), vision, S, set())  # no fast model: nothing to escalate to
+        msgs = o._build_messages("What is this?", [], [type("C", (), {"kf_t": now_ms(), "text": "A cup."})()])
+        assert "LOOK" not in msgs[-1]["content"]
+        o2, d, vision_llm, fast = await _described_scene("LOOK", describe_escalate=False)()
+        o2.handle(TextInput(text="What is this?"))
+        turn = o2.active
+        assert "LOOK" not in turn.messages[-1]["content"]
+        await asyncio.wait_for(turn.task, 2)
+        await d.close()
+
+    asyncio.run(main())

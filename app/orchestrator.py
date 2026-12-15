@@ -22,6 +22,7 @@ TurnTraceUpdate, which the MetricsRecorder turns into latency numbers.
 from __future__ import annotations
 
 import asyncio
+import re
 import logging
 from dataclasses import dataclass, field
 from typing import Any, AsyncIterator
@@ -62,6 +63,18 @@ def _norm(text: str) -> str:
 
 RACE_MAX_S = 3.0  # describe mode: longest wait for a description that is being written
 ANSWER_PAUSE_S = 20.0  # after a rate limit, the fast model is skipped this long (or as long as Retry-After says)
+# "Look again": answering from a description, the fast model replies LOOK when the description doesn't
+# contain what the question needs; the vision model then answers from the picture itself.
+LOOK_INSTRUCTION = ("[If neither these descriptions nor our conversation contain what you need to answer, "
+                    "reply with only the word LOOK.]")
+LOOK_HOLD_CHARS = 6  # characters held back until we know the reply is not LOOK (costs ~1 token)
+
+
+def is_look(text: str) -> bool:
+    """The fast model's "I need the picture" reply: LOOK (in capitals) at the start, or the bare word."""
+    return bool(re.match(r"^\W*LOOK\b", text)) or re.sub(r"[^a-z]", "", text.lower()) == "look"
+
+
 PLAYBACK_MARGIN_MS = 350.0  # network + client buffering slack when estimating "bot still audible"
 
 
@@ -505,13 +518,36 @@ class Orchestrator:
                 return
 
         llm = turn.llm or self.llm
-        got_any = False
+        # look again: only when a separate fast model answers from a description and the picture can be sent instead
+        can_look = (self._can_look_again() and llm is not self.llm and turn.fallback_messages is not None
+                    and str(tr.get("vision_path", "")).startswith("description"))
+        held: str | None = "" if can_look else None  # first characters, held until we know it isn't LOOK
+        sent_any = False
+        look = False
+        stream = llm.stream(turn.messages)
         try:
-            async for delta in llm.stream(turn.messages):
-                got_any = True
-                yield delta
+            async for delta in stream:
+                if held is None:
+                    sent_any = True
+                    yield delta
+                    continue
+                held += delta
+                if len(held.strip()) < LOOK_HOLD_CHARS:
+                    continue
+                if is_look(held):
+                    look = True
+                    break
+                sent_any = True
+                yield held
+                held = None
+            if held is not None and not look:  # the whole reply was shorter than LOOK_HOLD_CHARS
+                if is_look(held):
+                    look = True
+                elif held:
+                    sent_any = True
+                    yield held
         except Exception as e:
-            if got_any or llm is self.llm or not turn.fallback_messages:
+            if sent_any or llm is self.llm or not turn.fallback_messages:
                 raise
             log.warning("fast answer model failed (%s): answering from the picture instead", e)
             status = getattr(e, "status", None)
@@ -521,6 +557,16 @@ class Orchestrator:
                 tr["answer_paused_s"] = round(min(pause, 120.0), 1)
             tr.update(answer_fallback=f"{type(e).__name__}: {e}"[:400], vision_path="images (fast model failed)",
                       t_llm_request=now_ms())
+            turn.llm = self.llm
+            async for delta in self.llm.stream(turn.fallback_messages):
+                yield delta
+            return
+        finally:
+            await stream.aclose()  # a `break` (LOOK) leaves the stream open otherwise
+        if look:  # the description didn't contain the answer: the vision model looks at the picture
+            log.info("the description lacked what the question needs: answering from the picture")
+            tr.update(escalated=True, vision_path="images (description lacked the detail)", t_llm_request=now_ms())
+            self._publish_trace(turn)
             turn.llm = self.llm
             async for delta in self.llm.stream(turn.fallback_messages):
                 yield delta
@@ -697,6 +743,10 @@ class Orchestrator:
         self.bus.publish(TurnTraceUpdate(turn_id=turn.id, data=dict(turn.trace)))
 
     # =============================================================== prompting
+    def _can_look_again(self) -> bool:
+        """A separate fast model answers from descriptions, and the vision model can be asked instead."""
+        return self.s.describe_escalate and self.answer_llm is not None
+
     def _build_messages(self, user_text: str, frames: list[Keyframe], captions=None, history=None) -> list[dict]:
         msgs: list[dict] = [{"role": "system", "content": self.s.system_prompt}]
         msgs += self.history[-2 * self.s.history_turns :] if history is None else history
@@ -704,6 +754,8 @@ class Orchestrator:
             now = now_ms()
             lines = [f"[Live camera, described {(now - c.kf_t) / 1000:.1f}s ago{' (current view)' if i == len(captions) - 1 else ''}: {c.text}]"
                      for i, c in enumerate(captions)]
+            if self._can_look_again():
+                lines.append(LOOK_INSTRUCTION)
             msgs.append({"role": "user", "content": "\n".join(lines) + "\n" + user_text})
             return msgs
         content: list[dict] = []

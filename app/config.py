@@ -138,6 +138,9 @@ class Settings(BaseSettings):
     # describe mode: when the scene changed right before the question, start the picture request and
     # let the description answer instead if it is ready first (app/orchestrator.py _answer_deltas)
     describe_race: bool = True
+    # describe mode with a fast answer model: it replies LOOK when the description lacks what the question
+    # needs, and the vision model then answers from the picture ("look again")
+    describe_escalate: bool = True
 
     # ------------------------------------------- instant acknowledgment (perceived latency)
     ack_enabled: bool = False  # play a short "Hmm." if the answer isn't ready right after your turn ends

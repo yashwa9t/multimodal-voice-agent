@@ -56,6 +56,8 @@ def retry_tag(row: dict) -> str:
         tags.append("fast model unavailable")
     if row.get("restarted_for_new_view"):
         tags.append("restarted: scene changed")
+    if row.get("escalated"):
+        tags.append("looked again at the picture")
     return "".join(f" [{x}]" for x in tags)
 
 
@@ -125,6 +127,7 @@ async def run_turn(client: BenchClient, case: dict, text_mode: bool, timeout: fl
         row["llm_retries"] = last.get("llm_retries") or 0  # model requests retried after a rate limit (429) / overload
         row["answer_fallback"] = bool(last.get("answer_fallback"))  # fast model failed: the vision model answered
         row["restarted_for_new_view"] = bool(last.get("restarted_for_new_view"))  # scene changed before confirmation
+        row["escalated"] = bool(last.get("escalated"))  # description lacked the detail: answered from the picture
         if last.get("vision_path"):  # final path (a turn can switch to the description after it started)
             row["vision_path"] = last["vision_path"]
             row["vision"] = "description" if last["vision_path"].startswith("description") else "images"
@@ -212,6 +215,10 @@ def write_report(rows: list[dict], barge: list[dict], health: dict, tag: str, ca
     if fell_back:
         lines += [f"Fast answer model unavailable (rate limit / error), so the vision model answered from the picture: "
                   f"{len(fell_back)} of {len(ok)} questions", ""]
+    looked = [r for r in ok if r.get("escalated")]
+    if looked:
+        lines += [f"Description lacked what the question needed, so the picture was sent (look again): {len(looked)} of "
+                  f"{len(ok)} questions ({', '.join(str(r['case']) for r in looked)})", ""]
     restarted = [r for r in ok if r.get("restarted_for_new_view")]
     if restarted:
         lines += [f"Replies restarted because the scene changed before the end of the question: {len(restarted)}", ""]
